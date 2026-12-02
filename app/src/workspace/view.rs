@@ -167,7 +167,7 @@ use super::util::{
     WorkspaceMouseStates, WorkspaceState, team_switcher_menu_items,
 };
 use super::{ActiveSession, TabBarDropTargetData, TabBarLocation, WorkspaceRegistry, util};
-use crate::agent_usage::AgentUsagePaneManager;
+use crate::agent_usage::{AgentUsageModel, AgentUsagePaneManager};
 use crate::ai::active_agent_views_model::ActiveAgentViewsModel;
 #[cfg(all(feature = "local_fs", not(target_family = "wasm")))]
 use crate::ai::agent::CancellationReason;
@@ -237,9 +237,10 @@ use crate::ai_assistant::execution_context::execution_context_for_session;
 use crate::ai_assistant::panel::{AIAssistantPanelEvent, AIAssistantPanelView};
 use crate::ai_assistant::{AI_ASSISTANT_FEATURE_NAME, AI_ASSISTANT_LOGO_COLOR, AskAIType};
 use crate::app_state::{
-    LeafContents, LeafSnapshot, LeftPanelDisplayedTab, LeftPanelSnapshot, NotebookPaneSnapshot,
-    PaneNodeSnapshot, PaneUuid, RightPanelSnapshot, SettingsPaneSnapshot, TabGroupSnapshot,
-    TabSnapshot, TerminalPaneSnapshot, WindowSnapshot, WorkflowPaneSnapshot,
+    AgentLauncherPaneSnapshot, LeafContents, LeafSnapshot, LeftPanelDisplayedTab,
+    LeftPanelSnapshot, NotebookPaneSnapshot, PaneNodeSnapshot, PaneUuid, RightPanelSnapshot,
+    SettingsPaneSnapshot, TabGroupSnapshot, TabSnapshot, TerminalPaneSnapshot, WindowSnapshot,
+    WorkflowPaneSnapshot,
 };
 use crate::appearance::{Appearance, AppearanceManager};
 use crate::auth::AuthStateProvider;
@@ -700,6 +701,7 @@ pub(crate) const OPEN_GLOBAL_SEARCH_BINDING_NAME: &str = "workspace:open_global_
 pub(crate) const TOGGLE_CONVERSATION_LIST_VIEW_BINDING_NAME: &str =
     "workspace:toggle_conversation_list_view";
 pub(crate) const NEW_TAB_BINDING_NAME: &str = "workspace:new_tab";
+pub(crate) const OPEN_AGENT_LAUNCHER_BINDING_NAME: &str = "workspace:open_agent_launcher";
 pub(crate) const NEW_TERMINAL_TAB_BINDING_NAME: &str = "workspace:new_terminal_tab";
 pub(crate) const NEW_FILE_BINDING_NAME: &str = "workspace:new_file";
 pub(crate) const NEW_WINDOW_BINDING_NAME: &str = "workspace:new_window";
@@ -1441,7 +1443,7 @@ impl Workspace {
             EditorView::single_line(options, ctx)
         });
         editor.update(ctx, |editor, ctx| {
-            editor.set_placeholder_text("Search tabs...", ctx);
+            editor.set_placeholder_text("Search sessions", ctx);
         });
         ctx.subscribe_to_view(&editor, |me, editor_view, event, ctx| match event {
             EditorEvent::Edited(_) => {
@@ -1449,6 +1451,9 @@ impl Workspace {
                 ctx.notify();
             }
             EditorEvent::Escape => {
+                editor_view.update(ctx, |editor, ctx| {
+                    editor.clear_buffer_and_reset_undo_stack(ctx);
+                });
                 me.vertical_tabs_panel.search_query.clear();
                 me.focus_active_tab(ctx);
             }
@@ -3224,6 +3229,9 @@ impl Workspace {
             &BlocklistAIHistoryModel::handle(ctx),
             Self::handle_history_model_event,
         );
+        if ctx.has_singleton_model::<AgentUsageModel>() {
+            ctx.subscribe_to_model(&AgentUsageModel::handle(ctx), |_, _, _, ctx| ctx.notify());
+        }
         ctx.subscribe_to_model(&CLIAgentSessionsModel::handle(ctx), |me, _, event, ctx| {
             me.handle_cli_agent_sessions_event(event, ctx);
         });
@@ -3919,8 +3927,11 @@ impl Workspace {
                 ..
             }
             | TabSettingsChangedEvent::VerticalTabsShowPrLink { .. }
+            | TabSettingsChangedEvent::VerticalTabsShowAgentUsage { .. }
+            | TabSettingsChangedEvent::VerticalTabsUsageAgent { .. }
             | TabSettingsChangedEvent::VerticalTabsShowDiffStats { .. }
-            | TabSettingsChangedEvent::HideTitleBarSearchBarInVerticalTabs { .. } => {
+            | TabSettingsChangedEvent::HideTitleBarSearchBarInVerticalTabs { .. }
+            | TabSettingsChangedEvent::ShowTabsInTitleBar { .. } => {
                 ctx.notify();
             }
             TabSettingsChangedEvent::VerticalTabsShowDetailsOnHover { .. } => {
@@ -5685,6 +5696,8 @@ impl Workspace {
         if index >= self.tab_count() {
             return;
         }
+        // The name is edited in the vertical tabs panel, also for a tab clicked in the title bar.
+        self.open_vertical_tabs_panel_if_enabled(ctx);
 
         // If the agent management view is open, we want to close it when we change focus to rename a tab.
         // This function doesn't call `activate_tab_internal`, which is why we need the extra check here.
@@ -7222,8 +7235,10 @@ impl Workspace {
                 })
                 .unwrap_or_else(|| position.y().max(TOTAL_TAB_BAR_HEIGHT))
             }
-            NewSessionMenuAnchor::AddTabButton(position)
-            | NewSessionMenuAnchor::Pointer(position) => position.y(),
+            NewSessionMenuAnchor::AddTabButton(position) => position.y(),
+            // A menu opened low in the window moves up to fit, so it can be as tall as below the
+            // tab bar.
+            NewSessionMenuAnchor::Pointer(_) => TOTAL_TAB_BAR_HEIGHT,
         }
     }
 
@@ -12757,6 +12772,42 @@ impl Workspace {
         ctx.notify();
     }
 
+    /// Opens a "New session" tab that asks what to build in the active session's directory and
+    /// starts the chosen agent there.
+    fn open_agent_launcher(&mut self, ctx: &mut ViewContext<Self>) {
+        let focused_launcher = self.active_tab_pane_group().read(ctx, |pane_group, ctx| {
+            pane_group.focused_agent_launcher(ctx)
+        });
+        if let Some(snapshot) = focused_launcher {
+            self.add_agent_launcher_tab(snapshot, ctx);
+            return;
+        }
+        let source = self.active_session_view(ctx);
+        let cwd = source
+            .as_ref()
+            .and_then(|view| view.as_ref(ctx).canonical_session_pwd_if_local(ctx))
+            .map(|cwd| cwd.as_path().to_path_buf());
+        // The new terminal normally starts the same shell as the one the user is in.
+        let is_powershell = source
+            .as_ref()
+            .and_then(|view| view.as_ref(ctx).active_session_shell_type(ctx))
+            .map_or(cfg!(windows), |shell| shell == ShellType::PowerShell);
+        self.add_agent_launcher_tab(AgentLauncherPaneSnapshot { cwd, is_powershell }, ctx);
+    }
+
+    fn add_agent_launcher_tab(
+        &mut self,
+        snapshot: AgentLauncherPaneSnapshot,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        let panes_layout = PanesLayout::Snapshot(Box::new(PaneNodeSnapshot::Leaf(LeafSnapshot {
+            is_focused: true,
+            custom_vertical_tabs_title: None,
+            contents: LeafContents::AgentLauncher(snapshot),
+        })));
+        self.add_tab_with_pane_layout(panes_layout, Arc::new(HashMap::new()), None, ctx);
+    }
+
     /// Opens a new tab running the local AI (Ollama) in the active session's directory, handing it
     /// `prompt` when there is one. When Ollama is not installed, opens its download page instead.
     fn open_local_ai(&mut self, prompt: Option<&str>, ctx: &mut ViewContext<Self>) {
@@ -12775,7 +12826,7 @@ impl Workspace {
         let is_powershell = source
             .as_ref()
             .and_then(|view| view.as_ref(ctx).active_session_shell_type(ctx))
-            .is_none_or(|shell| shell == ShellType::PowerShell);
+            .map_or(cfg!(windows), |shell| shell == ShellType::PowerShell);
         self.add_new_session_tab_internal_with_default_session_mode_behavior(
             NewSessionSource::Tab,
             Some(ctx.window_id()),
@@ -20250,6 +20301,50 @@ impl Workspace {
         .finish()
     }
 
+    /// The tabs in a row for the title bar beside the vertical tabs panel, which keeps dragging and
+    /// renaming them.
+    fn render_title_bar_tabs(
+        &self,
+        hover_fixed_width: Option<f32>,
+        ctx: &AppContext,
+    ) -> Box<dyn Element> {
+        let close_button_position = if FeatureFlag::TabCloseButtonOnLeft.is_enabled() {
+            TabSettings::as_ref(ctx).close_button_position
+        } else {
+            TabCloseButtonPosition::default()
+        };
+        let tab_bar_state = TabBarState {
+            tab_count: self.tabs.len(),
+            active_tab_index: Some(self.active_tab_index),
+            is_any_tab_renaming: false,
+            is_any_tab_dragging: self.current_workspace_state.is_tab_being_dragged,
+            hover_fixed_width,
+        };
+        let mut row = Flex::row().with_cross_axis_alignment(CrossAxisAlignment::Center);
+        for (tab_index, tab) in self.tabs.iter().enumerate() {
+            row.add_child(
+                TabComponent::new(
+                    tab_index,
+                    tab_bar_state,
+                    tab,
+                    self.tab_rename_editor.clone(),
+                    close_button_position,
+                    false,
+                    ctx,
+                )
+                // The panel's rows already save the tab positions and take the drags; a second
+                // set would fight them.
+                .for_drag_ghost()
+                .build()
+                .finish(),
+            );
+        }
+        if ContextFlag::CreateNewSession.is_enabled() {
+            row.add_child(self.render_new_session_button(ctx));
+        }
+        row.finish()
+    }
+
     fn render_tab_in_tab_bar(
         &self,
         tab_index: usize,
@@ -21512,18 +21607,35 @@ impl Workspace {
             );
 
             let left_padding = self.compute_tab_bar_left_padding(ctx);
+            let shows_tabs = *TabSettings::as_ref(ctx).show_tabs_in_title_bar;
 
             // The title bar search bar can be hidden via a user setting; when hidden,
             // an empty flexible slot keeps the right-side controls aligned to the right.
             let hide_search_bar =
                 *TabSettings::as_ref(ctx).hide_title_bar_search_bar_in_vertical_tabs;
-            // Brasa's title bar: where you are on the left, a compact search on the right.
-            let location_slot = Expanded::new(
-                1.,
-                Clipped::new(self.render_title_bar_location(appearance, ctx)).finish(),
-            )
-            .finish();
-            let search_bar_slot = if hide_search_bar {
+            // Brasa's title bar: where you are (or the tabs) on the left, a compact search on the
+            // right.
+            let middle = if shows_tabs {
+                self.render_title_bar_tabs(hover_fixed_width, ctx)
+            } else {
+                self.render_title_bar_location(appearance, ctx)
+            };
+            let location_slot = Expanded::new(1., Clipped::new(middle).finish()).finish();
+            // The tabs start where the panel ends, above the content they belong to.
+            let left_items = if shows_tabs
+                && self.vertical_tabs_panel_open
+                && Self::tabs_panel_side(&config) == PanelPosition::Left
+            {
+                ConstrainedBox::new(tab_bar.finish())
+                    .with_min_width(
+                        (self.vertical_tabs_panel.width() + WORKSPACE_PADDING - left_padding)
+                            .max(0.),
+                    )
+                    .finish()
+            } else {
+                tab_bar.finish()
+            };
+            let search_bar_slot = if hide_search_bar || shows_tabs {
                 Empty::new().finish()
             } else {
                 Container::new(self.render_title_bar_search_bar(appearance))
@@ -21535,7 +21647,7 @@ impl Workspace {
             let tab_bar = Flex::row()
                 .with_main_axis_size(MainAxisSize::Max)
                 .with_cross_axis_alignment(CrossAxisAlignment::Center)
-                .with_child(tab_bar.finish())
+                .with_child(left_items)
                 .with_child(location_slot)
                 .with_child(search_bar_slot)
                 .with_child(right_controls.finish())
@@ -22024,9 +22136,9 @@ impl Workspace {
         const BUTTON_WIDTH: f32 = 24. + SIDE_MENU_WIDTH;
         const BUTTON_LEFT_MARGIN: f32 = 4.;
 
-        let new_tab_tool_tip_label_text = "New Tab".to_string();
+        let new_tab_tool_tip_label_text = "New session".to_string();
         let new_tab_tool_tip_sublabel_text =
-            keybinding_name_to_display_string(NEW_TAB_BINDING_NAME, ctx);
+            keybinding_name_to_display_string(OPEN_AGENT_LAUNCHER_BINDING_NAME, ctx);
         let tab_configs_tool_tip_label_text = "Tab configs".to_string();
         let tab_configs_tool_tip_sublabel_text =
             keybinding_name_to_display_string(TOGGLE_TAB_CONFIGS_MENU_BINDING_NAME, ctx);
@@ -22039,7 +22151,7 @@ impl Workspace {
                     appearance,
                     icons::Icon::Plus,
                     &self.mouse_states.new_tab_button.clone(),
-                    WorkspaceAction::AddDefaultTab,
+                    WorkspaceAction::OpenAgentLauncher,
                     new_tab_tool_tip_label_text,
                     new_tab_tool_tip_sublabel_text,
                     false,
@@ -22085,7 +22197,7 @@ impl Workspace {
             ))
             .build()
             .on_click(move |ctx, _, _| {
-                ctx.dispatch_typed_action(WorkspaceAction::AddDefaultTab);
+                ctx.dispatch_typed_action(WorkspaceAction::OpenAgentLauncher);
             })
             .finish();
 
@@ -22116,9 +22228,16 @@ impl Workspace {
                 if let Some(position) =
                     app.element_position_by_id_at_last_frame(window_id, NEW_TAB_BUTTON_POSITION_ID)
                 {
-                    ctx.dispatch_typed_action(WorkspaceAction::ToggleNewSessionMenu {
-                        anchor: NewSessionMenuAnchor::AddTabButton(position.lower_left()),
-                    });
+                    // Beside the vertical tabs panel, `AddTabButton` would anchor to the panel's
+                    // own `+` button instead of this one.
+                    let anchor = if FeatureFlag::VerticalTabs.is_enabled()
+                        && *TabSettings::as_ref(app).use_vertical_tabs
+                    {
+                        NewSessionMenuAnchor::Pointer(position.lower_left())
+                    } else {
+                        NewSessionMenuAnchor::AddTabButton(position.lower_left())
+                    };
+                    ctx.dispatch_typed_action(WorkspaceAction::ToggleNewSessionMenu { anchor });
                 }
             })
             .finish();
@@ -24624,6 +24743,7 @@ impl TypedActionView for Workspace {
                 ctx.notify();
             }
             OpenClaudeCode { prompt } => self.open_claude_code(prompt.as_deref(), ctx),
+            OpenAgentLauncher => self.open_agent_launcher(ctx),
             OpenInBrasaCode => self.open_in_brasa_code(ctx),
             OpenAgentUsage => self.open_agent_usage(ctx),
             ToggleClaudePlanLimits => {
@@ -25318,6 +25438,39 @@ impl TypedActionView for Workspace {
                         !self.vertical_tabs_panel.show_settings_popup;
                     ctx.notify();
                 }
+            }
+            SetVerticalTabsStatusFilter(filter) => {
+                self.vertical_tabs_panel.status_filter = *filter;
+                ctx.notify();
+            }
+            SelectSidebarUsageAgent(agent) => {
+                let id = agent.id().to_string();
+                TabSettings::handle(ctx).update(ctx, |settings, ctx| {
+                    report_if_error!(settings.vertical_tabs_usage_agent.set_value(Some(id), ctx));
+                    report_if_error!(settings.vertical_tabs_show_agent_usage.set_value(true, ctx));
+                });
+                ctx.notify();
+            }
+            ToggleTitleBarTabs => {
+                TabSettings::handle(ctx).update(ctx, |settings, ctx| {
+                    // The classic layout already has its tabs up there, so it gains the panel.
+                    let shown = !*settings.use_vertical_tabs.value()
+                        || !*settings.show_tabs_in_title_bar.value();
+                    report_if_error!(settings.use_vertical_tabs.set_value(true, ctx));
+                    report_if_error!(settings.show_tabs_in_title_bar.set_value(shown, ctx));
+                });
+                ctx.notify();
+            }
+            ToggleVerticalTabsShowAgentUsage => {
+                TabSettings::handle(ctx).update(ctx, |settings, ctx| {
+                    let shown = !*settings.vertical_tabs_show_agent_usage.value();
+                    report_if_error!(
+                        settings
+                            .vertical_tabs_show_agent_usage
+                            .set_value(shown, ctx)
+                    );
+                });
+                ctx.notify();
             }
             SetVerticalTabsDisplayGranularity(granularity) => {
                 let granularity = *granularity;

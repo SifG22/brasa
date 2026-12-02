@@ -55,6 +55,7 @@ fn claude_session() -> CLIAgentSession {
         draft_text: None,
         custom_command_prefix: None,
         received_rich_notification: false,
+        title_reported_work: false,
         should_auto_toggle_input: false,
     }
 }

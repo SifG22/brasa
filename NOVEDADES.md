@@ -1,5 +1,14 @@
 # Novedades de Brasa
 
+## 0.3.0
+
+- **New session con agentes**: elige carpeta, agente (Claude, Codex, Antigravity o Grok), modelo, esfuerzo y acceso total, y escribe qué construir.
+- Las pestañas de agentes llevan su logo a color y el nombre de la carpeta.
+- **Pestañas arriba** sin perder el panel lateral, desde los ajustes del panel o la paleta.
+- El consumo del panel lateral empieza cerrado y recuerda cómo lo dejas.
+- **Actualizaciones como Brasa Code**: se descargan solas y luego Brasa pregunta si instalar.
+- Arreglado el menú de New session que se cortaba abajo, y Antigravity lleva su logo en Agent usage.
+
 ## 0.2.2
 
 - **Agent usage más claro**: los agentes, modelos y sitios con muy poco uso ponen *<1%* en vez de *0%*, y Google lleva la estrella de Gemini.

@@ -370,6 +370,7 @@ fn cli_agent_footer_renders_for_viewer_of_shared_cloud_agent_session() {
                         draft_text: None,
                         custom_command_prefix: None,
                         received_rich_notification: false,
+                        title_reported_work: false,
                         should_auto_toggle_input: false,
                     },
                     ctx,
@@ -417,6 +418,7 @@ fn cli_agent_footer_does_not_render_for_brasa_tui_session() {
                         draft_text: None,
                         custom_command_prefix: None,
                         received_rich_notification: false,
+                        title_reported_work: false,
                         should_auto_toggle_input: false,
                     },
                     ctx,
@@ -503,6 +505,7 @@ fn insert_cli_agent_voice_text_hermes_multiline_uses_bracketed_paste_without_sub
                         draft_text: None,
                         custom_command_prefix: None,
                         received_rich_notification: false,
+                        title_reported_work: false,
                     },
                     ctx,
                 );

@@ -29,6 +29,7 @@ use brasaui::text_layout::ClipConfig;
 use brasaui::ui_components::components::{UiComponent, UiComponentStyles};
 use brasaui::ui_components::text_input::TextInput;
 use brasaui::{AppContext, EntityId, SingletonEntity, ViewHandle, WindowId};
+use enum_iterator::all;
 use languages::language_by_local_filename;
 use pathfinder_color::ColorU;
 use pathfinder_geometry::rect::RectF;
@@ -36,6 +37,8 @@ use pathfinder_geometry::vector::{Vector2F, vec2f};
 use settings::Setting as _;
 
 use super::{render_group_member_icon_collage, select_unique_pane_kinds};
+use crate::agent_usage::collect::UsageAgent;
+use crate::agent_usage::{SidebarUsageCardState, render_sidebar_usage_card};
 use crate::ai::agent::conversation::{ConversationStatus, StatusColorStyle};
 use crate::ai::agent_management::AgentNotificationsModel;
 use crate::ai::cloud_environments::CloudAmbientAgentEnvironment;
@@ -70,7 +73,7 @@ use crate::ui_components::icon_with_status::{IconWithStatusVariant, render_icon_
 use crate::ui_components::icons::Icon as UiIcon;
 use crate::util::bindings::keybinding_name_to_display_string;
 use crate::util::color::Opacity;
-use crate::workspace::action::{NewSessionMenuAnchor, WorkspaceAction};
+use crate::workspace::action::{NewSessionMenuAnchor, VerticalTabsStatusFilter, WorkspaceAction};
 use crate::workspace::cross_window_tab_drag::CrossWindowTabDrag;
 use crate::workspace::hoa_onboarding::HoaOnboardingStep;
 use crate::workspace::sync_inputs::SyncedInputState;
@@ -711,7 +714,11 @@ pub(super) struct VerticalTabsPanelState {
     detail_overlay_state: Arc<Mutex<VerticalTabsDetailOverlayState>>,
     new_tab_hover_state: MouseStateHandle,
     new_tab_button_state: MouseStateHandle,
+    new_session_mouse_state: MouseStateHandle,
     pub(super) search_query: String,
+    pub(super) status_filter: VerticalTabsStatusFilter,
+    status_filter_mouse_states: HashMap<VerticalTabsStatusFilter, MouseStateHandle>,
+    pub(super) usage_card: SidebarUsageCardState,
     settings_button_mouse_state: MouseStateHandle,
     panes_segment_mouse_state: MouseStateHandle,
     tabs_segment_mouse_state: MouseStateHandle,
@@ -728,6 +735,7 @@ pub(super) struct VerticalTabsPanelState {
     show_pr_link_info_tooltip_mouse_state: MouseStateHandle,
     show_diff_stats_mouse_state: MouseStateHandle,
     show_details_on_hover_mouse_state: MouseStateHandle,
+    show_tabs_in_title_bar_mouse_state: MouseStateHandle,
     panel_right_click_mouse_state: MouseStateHandle,
     pub(super) show_settings_popup: bool,
 }
@@ -749,7 +757,13 @@ impl Default for VerticalTabsPanelState {
             detail_overlay_state: Arc::new(Mutex::new(VerticalTabsDetailOverlayState::default())),
             new_tab_hover_state: Default::default(),
             new_tab_button_state: Default::default(),
+            new_session_mouse_state: Default::default(),
             search_query: String::new(),
+            status_filter: VerticalTabsStatusFilter::default(),
+            status_filter_mouse_states: all::<VerticalTabsStatusFilter>()
+                .map(|filter| (filter, MouseStateHandle::default()))
+                .collect(),
+            usage_card: SidebarUsageCardState::default(),
             settings_button_mouse_state: Default::default(),
             panes_segment_mouse_state: Default::default(),
             tabs_segment_mouse_state: Default::default(),
@@ -766,6 +780,7 @@ impl Default for VerticalTabsPanelState {
             show_pr_link_info_tooltip_mouse_state: Default::default(),
             show_diff_stats_mouse_state: Default::default(),
             show_details_on_hover_mouse_state: Default::default(),
+            show_tabs_in_title_bar_mouse_state: Default::default(),
             panel_right_click_mouse_state: Default::default(),
             show_settings_popup: false,
         }
@@ -773,6 +788,13 @@ impl Default for VerticalTabsPanelState {
 }
 
 impl VerticalTabsPanelState {
+    pub(super) fn width(&self) -> f32 {
+        self.resizable_state
+            .lock()
+            .map(|state| state.size())
+            .unwrap_or(PANEL_WIDTH)
+    }
+
     /// Returns a lightweight handle bundle for workspace-level visibility reconciliation while the
     /// detail sidecar is active.
     pub(super) fn detail_hover_state(&self, window_id: WindowId) -> VerticalTabsDetailHoverState {
@@ -1064,7 +1086,7 @@ fn summary_conversation_status_for_terminal(
 ) -> Option<ConversationStatus> {
     let cli_agent_session = CLIAgentSessionsModel::as_ref(app).session(terminal_view.id());
     if let Some(session) = cli_agent_session
-        .filter(|s| s.supports_rich_status())
+        .filter(|s| s.reports_status())
         .filter(|s| !matches!(s.agent, CLIAgent::Unknown))
     {
         return Some(session.status.to_conversation_status());
@@ -1268,8 +1290,14 @@ const CONTROL_BAR_VERTICAL_PADDING: f32 = 4.;
 const CONTROL_BAR_SPACING: f32 = 4.;
 const SEARCH_ICON_SIZE: f32 = 12.;
 const SEARCH_BAR_HEIGHT: f32 = 24.;
+/// One line of the search text. The editor draws its line at the top of whatever height it gets,
+/// so it gets just this much and the row centers it.
+const SEARCH_TEXT_HEIGHT: f32 = 15.;
 const CONTROL_BAR_BUTTON_RADIUS: Radius = Radius::Pixels(4.);
 const SPLIT_BUTTON_HEIGHT: f32 = SEARCH_BAR_HEIGHT;
+const CONTROL_BAR_ROW_SPACING: f32 = 6.;
+const NEW_SESSION_BUTTON_HEIGHT: f32 = 28.;
+const STATUS_FILTER_HEIGHT: f32 = 22.;
 pub(super) const VERTICAL_TABS_ADD_TAB_POSITION_ID: &str = "vertical_tabs_add_tab_button";
 pub(super) const VERTICAL_TABS_SETTINGS_BUTTON_POSITION_ID: &str = "vertical_tabs_settings_button";
 
@@ -1422,33 +1450,215 @@ fn render_control_bar(
     .build()
     .finish();
 
-    let search_bar = Flex::row()
-        .with_main_axis_size(MainAxisSize::Max)
-        .with_cross_axis_alignment(CrossAxisAlignment::Center)
-        .with_spacing(6.)
-        .with_child(search_icon)
-        .with_child(Shrinkable::new(1., text_input).finish())
-        .finish();
+    let search_bar = Container::new(
+        ConstrainedBox::new(
+            Flex::row()
+                .with_main_axis_size(MainAxisSize::Max)
+                .with_cross_axis_alignment(CrossAxisAlignment::Center)
+                .with_spacing(6.)
+                .with_child(search_icon)
+                .with_child(
+                    Shrinkable::new(
+                        1.,
+                        ConstrainedBox::new(text_input)
+                            .with_height(SEARCH_TEXT_HEIGHT)
+                            .finish(),
+                    )
+                    .finish(),
+                )
+                .finish(),
+        )
+        .with_height(SEARCH_BAR_HEIGHT)
+        .finish(),
+    )
+    .with_horizontal_padding(8.)
+    .with_background(internal_colors::fg_overlay_1(theme))
+    .with_corner_radius(CornerRadius::with_all(CONTROL_BAR_BUTTON_RADIUS))
+    .finish();
 
     let settings_button = render_settings_button(state, appearance);
     let new_tab_button = render_new_tab_button(state, workspace, appearance, app);
+    let top_row = Flex::row()
+        .with_main_axis_size(MainAxisSize::Max)
+        .with_cross_axis_alignment(CrossAxisAlignment::Center)
+        .with_spacing(CONTROL_BAR_SPACING)
+        .with_child(Shrinkable::new(1., render_new_session_button(state, appearance)).finish())
+        .with_child(settings_button)
+        .with_child(new_tab_button)
+        .finish();
 
     Container::new(
-        Flex::row()
-            .with_main_axis_size(MainAxisSize::Max)
-            .with_cross_axis_alignment(CrossAxisAlignment::Center)
-            .with_spacing(CONTROL_BAR_SPACING)
-            .with_child(Shrinkable::new(1., search_bar).finish())
-            .with_child(settings_button)
-            .with_child(new_tab_button)
+        Flex::column()
+            .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .with_spacing(CONTROL_BAR_ROW_SPACING)
+            .with_child(top_row)
+            .with_child(search_bar)
+            .with_child(render_status_filter(state, workspace, appearance, app))
             .finish(),
     )
     .with_padding(
         Padding::uniform(CONTROL_BAR_VERTICAL_PADDING)
             .with_left(GROUP_HORIZONTAL_PADDING)
-            .with_right(GROUP_HORIZONTAL_PADDING),
+            .with_right(GROUP_HORIZONTAL_PADDING)
+            .with_bottom(CONTROL_BAR_ROW_SPACING),
     )
     .finish()
+}
+
+/// The wide button that opens a tab with the default session.
+fn render_new_session_button(
+    state: &VerticalTabsPanelState,
+    appearance: &Appearance,
+) -> Box<dyn Element> {
+    let theme = appearance.theme();
+    let main_text = theme.main_text_color(theme.background());
+    let font = appearance.ui_font_family();
+    Hoverable::new(state.new_session_mouse_state.clone(), |hover_state| {
+        let icon = ConstrainedBox::new(
+            BrasaIcon::NewConversation
+                .to_brasaui_icon(main_text)
+                .finish(),
+        )
+        .with_width(COMPACT_ICON_SIZE)
+        .with_height(COMPACT_ICON_SIZE)
+        .finish();
+        let label = Text::new_inline("New session", font, 13.)
+            .with_color(main_text.into())
+            .finish();
+        let mut container = Container::new(
+            ConstrainedBox::new(
+                Flex::row()
+                    .with_main_axis_size(MainAxisSize::Max)
+                    .with_cross_axis_alignment(CrossAxisAlignment::Center)
+                    .with_spacing(8.)
+                    .with_child(icon)
+                    .with_child(Shrinkable::new(1., label).finish())
+                    .finish(),
+            )
+            .with_height(NEW_SESSION_BUTTON_HEIGHT)
+            .finish(),
+        )
+        .with_horizontal_padding(6.)
+        .with_corner_radius(CornerRadius::with_all(CONTROL_BAR_BUTTON_RADIUS));
+        if hover_state.is_hovered() {
+            container = container.with_background(internal_colors::fg_overlay_2(theme));
+        }
+        container.finish()
+    })
+    .on_click(|ctx, _, _| {
+        ctx.dispatch_typed_action(WorkspaceAction::OpenAgentLauncher);
+    })
+    .with_cursor(Cursor::PointingHand)
+    .finish()
+}
+
+/// Whether an agent in the tab is running, or stopped and waiting for the user. `None` for tabs
+/// without an agent that reports what it is doing.
+fn tab_has_working_agent(pane_group: &PaneGroup, app: &AppContext) -> Option<bool> {
+    let mut has_agent = false;
+    for pane_id in pane_group.visible_pane_ids() {
+        let TypedPane::Terminal(terminal_pane) = pane_group.resolve_pane_type(pane_id, app) else {
+            continue;
+        };
+        let terminal_view = terminal_pane.terminal_view(app);
+        let Some(status) = summary_conversation_status_for_terminal(terminal_view.as_ref(app), app)
+        else {
+            continue;
+        };
+        has_agent = true;
+        match status {
+            ConversationStatus::InProgress
+            | ConversationStatus::TransientError
+            | ConversationStatus::WaitingForEvents => return Some(true),
+            ConversationStatus::Success
+            | ConversationStatus::Error
+            | ConversationStatus::Cancelled
+            | ConversationStatus::Blocked { .. } => {}
+        }
+    }
+    has_agent.then_some(false)
+}
+
+fn tab_matches_status_filter(
+    filter: VerticalTabsStatusFilter,
+    pane_group: &PaneGroup,
+    app: &AppContext,
+) -> bool {
+    match filter {
+        VerticalTabsStatusFilter::All => true,
+        VerticalTabsStatusFilter::Waiting => tab_has_working_agent(pane_group, app) == Some(false),
+        VerticalTabsStatusFilter::Working => tab_has_working_agent(pane_group, app) == Some(true),
+    }
+}
+
+/// The All / Waiting / Working switch, with how many tabs the last two would list.
+fn render_status_filter(
+    state: &VerticalTabsPanelState,
+    workspace: &Workspace,
+    appearance: &Appearance,
+    app: &AppContext,
+) -> Box<dyn Element> {
+    let theme = appearance.theme();
+    let sub_text = theme.sub_text_color(theme.background());
+    let main_text = theme.main_text_color(theme.background());
+    let font = appearance.ui_font_family();
+    let mut row = Flex::row()
+        .with_main_axis_size(MainAxisSize::Max)
+        .with_spacing(2.);
+    for filter in all::<VerticalTabsStatusFilter>() {
+        let Some(mouse_state) = state.status_filter_mouse_states.get(&filter) else {
+            continue;
+        };
+        let count = match filter {
+            VerticalTabsStatusFilter::All => 0,
+            VerticalTabsStatusFilter::Waiting | VerticalTabsStatusFilter::Working => workspace
+                .tabs
+                .iter()
+                .filter(|tab| tab_matches_status_filter(filter, tab.pane_group.as_ref(app), app))
+                .count(),
+        };
+        let label = if count > 0 {
+            format!("{} {count}", filter.label())
+        } else {
+            filter.label().to_string()
+        };
+        let is_selected = state.status_filter == filter;
+        let segment = Hoverable::new(mouse_state.clone(), |hover_state| {
+            let color = if is_selected || hover_state.is_hovered() {
+                main_text
+            } else {
+                sub_text
+            };
+            let mut container = Container::new(
+                ConstrainedBox::new(
+                    Align::new(
+                        Text::new_inline(label, font, 12.)
+                            .with_color(color.into())
+                            .finish(),
+                    )
+                    .finish(),
+                )
+                .with_height(STATUS_FILTER_HEIGHT)
+                .finish(),
+            )
+            .with_corner_radius(CornerRadius::with_all(CONTROL_BAR_BUTTON_RADIUS));
+            if is_selected {
+                container = container.with_background(internal_colors::fg_overlay_3(theme));
+            }
+            container.finish()
+        })
+        .on_click(move |ctx, _, _| {
+            ctx.dispatch_typed_action(WorkspaceAction::SetVerticalTabsStatusFilter(filter));
+        })
+        .with_cursor(Cursor::PointingHand)
+        .finish();
+        row.add_child(Expanded::new(1., segment).finish());
+    }
+    Container::new(row.finish())
+        .with_uniform_padding(2.)
+        .with_background(internal_colors::fg_overlay_1(theme))
+        .with_corner_radius(CornerRadius::with_all(Radius::Pixels(6.)))
+        .finish()
 }
 
 fn render_detail_kind_badge_icon(
@@ -1688,7 +1898,7 @@ fn render_vertical_tabs_panel(
     .with_overlayed_scrollbar()
     .finish();
 
-    let panel_content = Flex::column()
+    let mut panel_content = Flex::column()
         .with_main_axis_size(MainAxisSize::Max)
         .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
         .with_child(render_control_bar(
@@ -1697,8 +1907,19 @@ fn render_vertical_tabs_panel(
             &workspace.vertical_tabs_search_input,
             app,
         ))
-        .with_child(Shrinkable::new(1., scrollable_groups).finish())
-        .finish();
+        .with_child(Expanded::new(1., scrollable_groups).finish());
+    let tab_settings = TabSettings::as_ref(app);
+    let shows_usage = *tab_settings.vertical_tabs_show_agent_usage;
+    let usage_agent = tab_settings
+        .vertical_tabs_usage_agent
+        .as_deref()
+        .and_then(UsageAgent::from_id);
+    if let Some(usage_card) =
+        render_sidebar_usage_card(&state.usage_card, usage_agent, shows_usage, app)
+    {
+        panel_content.add_child(usage_card);
+    }
+    let panel_content = panel_content.finish();
 
     // Catch-all drop target so a pane dragged into any gap not covered by a
     // row, group-header, or member target (between groups, below the last tab)
@@ -1913,22 +2134,32 @@ fn render_groups(
         merge_group_name_matches(&tab_group_ids, &matched_groups, own_matches)
     };
 
+    let status_filter = state.status_filter;
+    let visible_tabs: Vec<(usize, Option<Vec<PaneId>>)> = match status_filter {
+        VerticalTabsStatusFilter::All => visible_tabs,
+        VerticalTabsStatusFilter::Waiting | VerticalTabsStatusFilter::Working => visible_tabs
+            .into_iter()
+            .filter(|(tab_index, _)| {
+                let pane_group = workspace.tabs[*tab_index].pane_group.as_ref(app);
+                tab_matches_status_filter(status_filter, pane_group, app)
+            })
+            .collect(),
+    };
+
     if visible_tabs.is_empty() {
-        if query.is_empty() {
-            return Empty::new().finish();
-        } else {
-            return Container::new(
-                Text::new_inline(
-                    "No tabs match your search.",
-                    appearance.ui_font_family(),
-                    12.,
-                )
+        let message = match (query.is_empty(), status_filter) {
+            (true, VerticalTabsStatusFilter::All) => return Empty::new().finish(),
+            (true, VerticalTabsStatusFilter::Waiting) => "No agent is waiting for you.",
+            (true, VerticalTabsStatusFilter::Working) => "No agent is working.",
+            (false, _) => "No tabs match your search.",
+        };
+        return Container::new(
+            Text::new_inline(message, appearance.ui_font_family(), 12.)
                 .with_color(theme.sub_text_color(theme.background()).into())
                 .finish(),
-            )
-            .with_padding(Padding::uniform(12.))
-            .finish();
-        }
+        )
+        .with_padding(Padding::uniform(12.))
+        .finish();
     }
 
     let is_any_pane_dragging = any_workspace_pane_being_dragged(workspace, app);
@@ -1963,7 +2194,7 @@ fn render_groups(
                 // expanded so its matches are visible without a click. This
                 // only mutates the local clone — the stored `collapsed` flag is
                 // untouched, so clearing the query restores the real state.
-                if !query.is_empty() {
+                if !query.is_empty() || status_filter != VerticalTabsStatusFilter::All {
                     group.collapsed = false;
                 }
                 // Members are a contiguous subslice of `visible_tabs`.
@@ -4390,7 +4621,10 @@ fn terminal_agent_text(terminal_view: &TerminalView, app: &AppContext) -> Termin
         ..Default::default()
     };
 
-    if cli_agent_session.is_some() && !is_plugin_backed {
+    if let Some(session) = cli_agent_session
+        && !is_plugin_backed
+    {
+        agent_text.cli_agent_title = terminal_view.cli_agent_folder_title(session.agent);
         return agent_text;
     }
 
@@ -4472,6 +4706,7 @@ impl PaneGroup {
             | IPaneType::GetStarted
             | IPaneType::NetworkLog
             | IPaneType::AgentUsage
+            | IPaneType::AgentLauncher
             | IPaneType::DeferredPlaceholder => TypedPane::Other,
             #[cfg(test)]
             IPaneType::Dummy => TypedPane::Other,
@@ -6270,6 +6505,15 @@ pub(super) fn render_settings_popup(
         appearance,
         theme,
     ));
+    popup_col.add_child(render_show_toggle_option(
+        "Tabs in the title bar",
+        *TabSettings::as_ref(app).show_tabs_in_title_bar.value(),
+        state.show_tabs_in_title_bar_mouse_state.clone(),
+        WorkspaceAction::ToggleTitleBarTabs,
+        None,
+        appearance,
+        theme,
+    ));
     EventHandler::new(
         ConstrainedBox::new(
             Container::new(popup_col.finish())
@@ -6947,7 +7191,7 @@ fn render_terminal_detail_section(
     let (conversation_display_title, cli_agent_title) =
         preferred_agent_tab_titles(&agent_text, agent_tab_text_preference(app));
     let kind_label = terminal_kind_badge_label(agent_text.is_oz_agent, agent_text.cli_agent);
-    let status = if let Some(session) = cli_agent_session.filter(|s| s.supports_rich_status()) {
+    let status = if let Some(session) = cli_agent_session.filter(|s| s.reports_status()) {
         Some(session.status.to_conversation_status())
     } else if agent_text.is_oz_agent {
         terminal_view.selected_conversation_status_for_display(app)

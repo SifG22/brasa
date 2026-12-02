@@ -1,6 +1,6 @@
 use super::{
-    MANIFEST_URL, installer_name, installer_version, is_newer, parse_certutil, question,
-    remove_old_installers, sanitize,
+    MANIFEST_URL, installer_name, installer_version, is_newer, parse_certutil, plain_text,
+    question, remove_old_installers, sanitize,
 };
 
 #[test]
@@ -77,4 +77,13 @@ fn the_question_names_both_versions() {
     let text = question("0.0.1", "0.0.2", "Notes");
     assert!(text.contains("0.0.2") && text.contains("you have 0.0.1") && text.contains("Notes"));
     assert!(MANIFEST_URL.starts_with("https://github.com/SifG22/brasa/releases/latest/download/"));
+}
+
+#[test]
+fn notes_lose_their_markdown_emphasis() {
+    assert_eq!(
+        plain_text("- **Agent usage**: *<1%* and `0%`\n"),
+        "- Agent usage: <1% and 0%"
+    );
+    assert!(question("0.0.1", "0.0.2", "**Bold**").contains("\n\nBold\n\n"));
 }

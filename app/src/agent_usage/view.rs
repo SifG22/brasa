@@ -23,12 +23,13 @@ use enum_iterator::{Sequence, all};
 use pathfinder_color::ColorU;
 use settings::Setting as _;
 
-use super::collect::{UsageAgent, UsageData, UsagePlace, UsageSources, collect};
+use super::collect::{UsageAgent, UsageData, UsagePlace};
 use super::equal_height_row::EqualHeightRow;
-use super::limits::{LimitWindow, PlanLimits, codex_limits};
+use super::limits::{LimitWindow, PlanLimits};
+use super::model::{AgentUsageModel, ClaudeLimitsState};
 use super::stats::{
-    DayStats, Provider, Totals, UsageRange, UsageSummary, format_count, format_duration,
-    format_tokens, percent_change, summarize, token_total,
+    DayStats, ModelStats, Provider, Totals, UsageRange, UsageSummary, format_count,
+    format_duration, format_tokens, percent_change, summarize, token_total,
 };
 use crate::appearance::Appearance;
 use crate::pane_group::focus_state::PaneFocusHandle;
@@ -42,10 +43,6 @@ use crate::ui_components::icons::Icon;
 
 pub const AGENT_USAGE_TITLE: &str = "Agent usage";
 
-/// Where Brasa keeps the Claude limit readings it has asked for, so the weekly chart has a history.
-#[cfg(not(target_family = "wasm"))]
-const CLAUDE_LIMITS_FILE: &str = "agent_usage_claude_limits.json";
-
 const PAGE_PADDING: f32 = 24.;
 const CARD_PADDING: f32 = 16.;
 const GAP: f32 = 14.;
@@ -58,7 +55,7 @@ const ICON_SIZE: f32 = 14.;
 const MAX_MODEL_ROWS: usize = 6;
 /// Ranges longer than this are charted by week so the bars stay readable.
 const MAX_DAILY_BARS: usize = 120;
-const BRASA_ORANGE: ColorU = ColorU {
+pub(super) const BRASA_ORANGE: ColorU = ColorU {
     r: 255,
     g: 122,
     b: 47,
@@ -124,13 +121,6 @@ pub enum AgentUsageAction {
     Refresh,
 }
 
-enum ClaudeLimitsState {
-    Off,
-    Loading,
-    Loaded(PlanLimits),
-    Unavailable(String),
-}
-
 pub struct AgentUsageView {
     pane_configuration: ModelHandle<PaneConfiguration>,
     focus_handle: Option<PaneFocusHandle>,
@@ -160,10 +150,11 @@ pub struct AgentUsageView {
 impl AgentUsageView {
     pub fn new(ctx: &mut ViewContext<Self>) -> Self {
         let pane_configuration = ctx.add_model(|_ctx| PaneConfiguration::new(AGENT_USAGE_TITLE));
+        ctx.subscribe_to_model(&AgentUsageModel::handle(ctx), |me, _, _, ctx| {
+            me.sync_from_model(ctx);
+        });
         ctx.subscribe_to_model(&AISettings::handle(ctx), |me, _, event, ctx| {
-            if matches!(event, AISettingsChangedEvent::AgentUsageClaudeLimits { .. }) {
-                me.refresh_claude_limits(ctx);
-            } else if matches!(event, AISettingsChangedEvent::AgentUsageHiddenAgents { .. }) {
+            if matches!(event, AISettingsChangedEvent::AgentUsageHiddenAgents { .. }) {
                 let hidden = hidden_agents(ctx);
                 if hidden != me.hidden_agents {
                     me.hidden_agents = hidden;
@@ -203,8 +194,8 @@ impl AgentUsageView {
             claude_limits_button: MouseStateHandle::default(),
             claude_limits_off_button: MouseStateHandle::default(),
         };
+        view.sync_from_model(ctx);
         view.reload(ctx);
-        view.refresh_claude_limits(ctx);
         view
     }
 
@@ -216,31 +207,26 @@ impl AgentUsageView {
         ctx.focus_self();
     }
 
-    /// Reads the agents' history again in the background.
+    /// Reads the agents' history and plan limits again in the background.
     pub fn reload(&mut self, ctx: &mut ViewContext<Self>) {
-        if self.loading {
-            return;
-        }
-        self.loading = true;
-        ctx.notify();
-        #[cfg(not(target_family = "wasm"))]
-        ctx.spawn(
-            async {
-                tokio::task::spawn_blocking(load_usage)
-                    .await
-                    .unwrap_or_default()
-            },
-            |me, data, ctx| me.set_data(data, ctx),
-        );
-        #[cfg(target_family = "wasm")]
-        self.set_data(UsageData::default(), ctx);
+        AgentUsageModel::handle(ctx).update(ctx, |model, ctx| model.refresh(ctx));
     }
 
-    fn set_data(&mut self, data: UsageData, ctx: &mut ViewContext<Self>) {
-        self.codex_limits = codex_limits(&data.codex_limits, Utc::now());
-        self.data = Some(Arc::new(data));
-        self.loading = false;
-        self.resummarize();
+    fn sync_from_model(&mut self, ctx: &mut ViewContext<Self>) {
+        let model = AgentUsageModel::as_ref(ctx);
+        let data = model.data().cloned();
+        let is_same_data = match (&self.data, &data) {
+            (Some(current), Some(new)) => Arc::ptr_eq(current, new),
+            (None, None) => true,
+            (Some(_), None) | (None, Some(_)) => false,
+        };
+        self.loading = model.is_loading();
+        self.codex_limits = model.codex_limits().cloned();
+        self.claude_limits = model.claude_limits().clone();
+        if !is_same_data {
+            self.data = data;
+            self.resummarize();
+        }
         ctx.notify();
     }
 
@@ -265,37 +251,6 @@ impl AgentUsageView {
 
     fn is_hidden(&self, agent: UsageAgent) -> bool {
         self.hidden_agents.contains(&agent)
-    }
-
-    /// Asks Anthropic for the Claude plan limits when the user turned that on.
-    fn refresh_claude_limits(&mut self, ctx: &mut ViewContext<Self>) {
-        if !*AISettings::as_ref(ctx).agent_usage_claude_limits {
-            self.claude_limits = ClaudeLimitsState::Off;
-            ctx.notify();
-            return;
-        }
-        self.claude_limits = ClaudeLimitsState::Loading;
-        ctx.notify();
-        #[cfg(not(target_family = "wasm"))]
-        {
-            let history_file = brasa_core::paths::state_dir().join(CLAUDE_LIMITS_FILE);
-            ctx.spawn(
-                async move {
-                    tokio::task::spawn_blocking(move || {
-                        super::limits::fetch_claude_limits(&history_file, Utc::now())
-                    })
-                    .await
-                    .unwrap_or_else(|_| Err("Could not ask Anthropic.".to_string()))
-                },
-                |me, result, ctx| {
-                    me.claude_limits = match result {
-                        Ok(limits) => ClaudeLimitsState::Loaded(limits),
-                        Err(message) => ClaudeLimitsState::Unavailable(message),
-                    };
-                    ctx.notify();
-                },
-            );
-        }
     }
 
     fn render_header(&self, palette: &Palette, appearance: &Appearance) -> Box<dyn Element> {
@@ -875,7 +830,7 @@ impl AgentUsageView {
                 Flex::row()
                     .with_spacing(5.)
                     .with_cross_axis_alignment(CrossAxisAlignment::Center)
-                    .with_child(provider_icon(*provider))
+                    .with_child(provider_legend_icon(*provider, &summary.models))
                     .with_child(text(
                         format!(
                             "{} {}",
@@ -912,7 +867,7 @@ impl AgentUsageView {
                 detail.push_str(&format!(" · {}", tasks_label(model.totals.tasks)));
             }
             columns[usize::from(index >= per_column)].add_child(leaderboard_row(
-                provider_icon(model.provider),
+                model_icon(model),
                 model.name.clone(),
                 detail,
                 percent_label(tokens, total),
@@ -1181,23 +1136,6 @@ impl AgentUsageView {
     }
 }
 
-fn load_usage() -> UsageData {
-    #[cfg(feature = "local_fs")]
-    {
-        let sources = UsageSources::detect(Some(
-            crate::persistence::database_file_path_for_current_scope(),
-        ));
-        let commands = sources
-            .brasa_databases
-            .iter()
-            .flat_map(|database| super::collect::read_brasa_commands(database))
-            .collect();
-        collect(&sources, commands)
-    }
-    #[cfg(not(feature = "local_fs"))]
-    collect(&UsageSources::detect(None), Vec::new())
-}
-
 const WEEKDAY_LETTERS: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
 const WEEKDAY_NAMES: [&str; 7] = [
     "Mondays",
@@ -1210,21 +1148,21 @@ const WEEKDAY_NAMES: [&str; 7] = [
 ];
 
 #[derive(Clone, Copy)]
-struct Palette {
-    card: ColorU,
-    border: ColorU,
-    text: ColorU,
-    sub: ColorU,
-    faint: ColorU,
-    track: ColorU,
+pub(super) struct Palette {
+    pub(super) card: ColorU,
+    pub(super) border: ColorU,
+    pub(super) text: ColorU,
+    pub(super) sub: ColorU,
+    pub(super) faint: ColorU,
+    pub(super) track: ColorU,
     neutral: ColorU,
     green: ColorU,
     yellow: ColorU,
-    red: ColorU,
+    pub(super) red: ColorU,
 }
 
 impl Palette {
-    fn new(appearance: &Appearance) -> Self {
+    pub(super) fn new(appearance: &Appearance) -> Self {
         let theme = appearance.theme();
         let card = theme.surface_1().into_solid();
         let text = blended_colors::text_main(theme, card);
@@ -1269,7 +1207,7 @@ impl Palette {
     }
 
     /// Green while plenty is left, yellow when it runs low, red when it is nearly gone.
-    fn limit_color(&self, left_percent: f32) -> ColorU {
+    pub(super) fn limit_color(&self, left_percent: f32) -> ColorU {
         if left_percent >= 50. {
             self.green
         } else if left_percent >= 20. {
@@ -1299,7 +1237,7 @@ fn limit_card(
                 .with_spacing(8.)
                 .with_cross_axis_alignment(CrossAxisAlignment::Center)
                 .with_child(
-                    ConstrainedBox::new(icon.to_brasaui_icon(color.into()).finish())
+                    ConstrainedBox::new(icon.to_brasaui_logo(color.into()))
                         .with_width(18.)
                         .with_height(18.)
                         .finish(),
@@ -1534,12 +1472,12 @@ fn render_window_chart(
         .finish()
 }
 
-fn weekday_letter(date: NaiveDate) -> &'static str {
+pub(super) fn weekday_letter(date: NaiveDate) -> &'static str {
     WEEKDAY_LETTERS[date.weekday().num_days_from_monday() as usize]
 }
 
 /// `14:30` for resets within a day, otherwise `Fri 28 · 11:50`.
-fn format_reset(time: DateTime<Utc>, now: DateTime<Utc>) -> String {
+pub(super) fn format_reset(time: DateTime<Utc>, now: DateTime<Utc>) -> String {
     let local = time.with_timezone(&Local);
     if time - now < Duration::hours(20) {
         local.format("%H:%M").to_string()
@@ -1696,18 +1634,23 @@ fn change_badge(change: i64, palette: &Palette, font: FamilyId) -> Box<dyn Eleme
     text(format!("{arrow} {}%", change.abs()), font, 10., color)
 }
 
-fn bold() -> Properties {
+pub(super) fn bold() -> Properties {
     Properties {
         weight: Weight::Bold,
         ..Default::default()
     }
 }
 
-fn with_alpha(color: ColorU, alpha: u8) -> ColorU {
+pub(super) fn with_alpha(color: ColorU, alpha: u8) -> ColorU {
     ColorU { a: alpha, ..color }
 }
 
-fn text(value: impl Into<String>, font: FamilyId, size: f32, color: ColorU) -> Box<dyn Element> {
+pub(super) fn text(
+    value: impl Into<String>,
+    font: FamilyId,
+    size: f32,
+    color: ColorU,
+) -> Box<dyn Element> {
     Text::new(value.into(), font, size)
         .with_color(color)
         .soft_wrap(false)
@@ -1850,7 +1793,7 @@ fn tasks_label(tasks: u64) -> String {
 }
 
 /// A bar filling `fraction` of its parent's height, from the bottom or from the top.
-fn vertical_bar(fraction: f32, color: ColorU, from_bottom: bool) -> Box<dyn Element> {
+pub(super) fn vertical_bar(fraction: f32, color: ColorU, from_bottom: bool) -> Box<dyn Element> {
     let mut column = Flex::column();
     if fraction <= 0. {
         column.add_child(Expanded::new(1., Empty::new().finish()).finish());
@@ -1866,7 +1809,12 @@ fn vertical_bar(fraction: f32, color: ColorU, from_bottom: bool) -> Box<dyn Elem
     column.finish()
 }
 
-fn progress_bar(fraction: f32, color: ColorU, track: ColorU, height: f32) -> Box<dyn Element> {
+pub(super) fn progress_bar(
+    fraction: f32,
+    color: ColorU,
+    track: ColorU,
+    height: f32,
+) -> Box<dyn Element> {
     let fraction = fraction.clamp(0., 1.);
     let mut row = Flex::row();
     if fraction > 0. {
@@ -1893,7 +1841,7 @@ fn segmented_bar(segments: &[(ColorU, f32)], track: ColorU) -> Box<dyn Element> 
 }
 
 fn icon_element(icon: Icon, color: ColorU) -> Box<dyn Element> {
-    ConstrainedBox::new(icon.to_brasaui_icon(color.into()).finish())
+    ConstrainedBox::new(icon.to_brasaui_logo(color.into()))
         .with_width(ICON_SIZE)
         .with_height(ICON_SIZE)
         .finish()
@@ -1917,6 +1865,34 @@ fn provider_color(provider: Provider) -> ColorU {
     }
 }
 
+/// Whether `model` is a Google model only Antigravity used: Antigravity is the Google product the
+/// user knows those models from, so its logo stands for them.
+fn is_antigravity_model(model: &ModelStats) -> bool {
+    model.provider == Provider::Google && model.only_agent == Some(UsageAgent::Antigravity)
+}
+
+fn model_icon(model: &ModelStats) -> Box<dyn Element> {
+    if is_antigravity_model(model) {
+        icon_element(Icon::AntigravityLogo, provider_color(model.provider))
+    } else {
+        provider_icon(model.provider)
+    }
+}
+
+/// The icon beside `provider` in the legend, Antigravity's when it used all of the provider's
+/// `models`.
+fn provider_legend_icon(provider: Provider, models: &[ModelStats]) -> Box<dyn Element> {
+    let mut provider_models = models
+        .iter()
+        .filter(|model| model.provider == provider)
+        .peekable();
+    if provider_models.peek().is_some() && provider_models.all(is_antigravity_model) {
+        icon_element(Icon::AntigravityLogo, provider_color(provider))
+    } else {
+        provider_icon(provider)
+    }
+}
+
 fn provider_icon(provider: Provider) -> Box<dyn Element> {
     let color = provider_color(provider);
     match provider {
@@ -1931,7 +1907,7 @@ fn provider_icon(provider: Provider) -> Box<dyn Element> {
     }
 }
 
-fn hidden_agents(ctx: &AppContext) -> HashSet<UsageAgent> {
+pub(super) fn hidden_agents(ctx: &AppContext) -> HashSet<UsageAgent> {
     AISettings::as_ref(ctx)
         .agent_usage_hidden_agents
         .iter()
@@ -1939,7 +1915,7 @@ fn hidden_agents(ctx: &AppContext) -> HashSet<UsageAgent> {
         .collect()
 }
 
-fn agent_icon(agent: UsageAgent, palette: &Palette) -> (Icon, ColorU) {
+pub(super) fn agent_icon(agent: UsageAgent, palette: &Palette) -> (Icon, ColorU) {
     let cli_agent = match agent {
         UsageAgent::ClaudeCode => CLIAgent::Claude,
         UsageAgent::Codex => CLIAgent::Codex,
@@ -2106,7 +2082,6 @@ impl TypedActionView for AgentUsageView {
             }
             AgentUsageAction::Refresh => {
                 self.reload(ctx);
-                self.refresh_claude_limits(ctx);
                 return;
             }
         }

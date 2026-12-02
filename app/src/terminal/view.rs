@@ -413,7 +413,7 @@ use crate::terminal::cli_agent_sessions::plugin_manager::{PluginModalKind, plugi
 use crate::terminal::cli_agent_sessions::{
     CLIAgentInputEntrypoint, CLIAgentInputState, CLIAgentRichInputCloseReason, CLIAgentSession,
     CLIAgentSessionContext, CLIAgentSessionStatus, CLIAgentSessionsModel,
-    CLIAgentSessionsModelEvent,
+    CLIAgentSessionsModelEvent, title_without_activity_mark,
 };
 use crate::terminal::color::List;
 use crate::terminal::command_corrections_denylist::COMMAND_CORRECTIONS_PREFERRED_DENYLIST;
@@ -12567,7 +12567,11 @@ impl TerminalView {
                 ctx.notify();
             }
             ModelEvent::Title(title) => {
-                self.terminal_title = title.to_owned();
+                self.terminal_title = title_without_activity_mark(title).to_owned();
+                let view_id = self.view_id;
+                CLIAgentSessionsModel::handle(ctx).update(ctx, |sessions, ctx| {
+                    sessions.update_from_title(view_id, title, ctx);
+                });
                 if self.ignore_next_set_title_event {
                     self.ignore_next_set_title_event = false;
                 } else {
@@ -12975,6 +12979,7 @@ impl TerminalView {
                                                         custom_command_prefix:
                                                             custom_command_prefix.clone(),
                                                         received_rich_notification: false,
+                                                        title_reported_work: false,
                                                     },
                                                     ctx,
                                                 );

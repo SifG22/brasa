@@ -94,6 +94,7 @@ fn summarizes_tokens_tasks_and_time() {
     assert_eq!(summary.days.len(), 7);
     assert_eq!(summary.models[0].name, "Opus 5.5");
     assert_eq!(summary.models[0].totals.tasks, 1);
+    assert_eq!(summary.models[0].only_agent, Some(UsageAgent::ClaudeCode));
     assert_eq!(summary.providers[0].0, Provider::Anthropic);
     assert_eq!(summary.agents.len(), 2);
 

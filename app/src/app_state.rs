@@ -153,6 +153,9 @@ pub enum LeafContents {
     NetworkLog,
     /// The agent usage dashboard. Not persisted: it reads the agents' history again when opened.
     AgentUsage,
+    /// The page that starts an agent session. Not persisted: it only lives until the session
+    /// starts.
+    AgentLauncher(AgentLauncherPaneSnapshot),
     /// A new first-time user experience which prioritizes choosing a coding repository.
     GetStarted,
 }
@@ -175,6 +178,7 @@ impl LeafContents {
             // an on-disk log via the app-state database.
             LeafContents::NetworkLog
             | LeafContents::AgentUsage
+            | LeafContents::AgentLauncher(_)
             // Environment management panes are opened on-demand via workspace
             // actions and have no persistable state.
             | LeafContents::EnvironmentManagement(_) => false,
@@ -193,6 +197,15 @@ impl LeafContents {
             | LeafContents::GetStarted => true,
         }
     }
+}
+
+/// Snapshot of an agent launcher pane.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentLauncherPaneSnapshot {
+    /// The folder the session starts in.
+    pub cwd: Option<PathBuf>,
+    /// Whether the session's shell is PowerShell, which quotes the prompt differently.
+    pub is_powershell: bool,
 }
 
 /// Snapshot of an ambient agent pane.

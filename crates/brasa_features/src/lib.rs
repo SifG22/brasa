@@ -783,6 +783,11 @@ pub enum FeatureFlag {
     /// Enables the upgraded CLI agent session tracking and notifications infrastructure.
     HOANotifications,
 
+    /// Enables the install/update chip for the Claude Code Brasa plugin. Without it Brasa reads
+    /// what Claude Code is doing from the mark in its terminal title.
+    /// Requires HOANotifications to also be enabled.
+    ClaudeNotifications,
+
     /// Enables the install/update chip for the OpenCode Brasa plugin.
     /// Requires HOANotifications to also be enabled.
     OpenCodeNotifications,

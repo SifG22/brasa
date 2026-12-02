@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use brasa_core::execution_mode::{AppExecutionMode, ExecutionMode};
 use brasaui::r#async::Timer;
-use brasaui::{App, EntityId};
+use brasaui::{App, EntityId, ModelHandle};
 
 use super::event::{
     CLIAgentEvent, CLIAgentEventPayload, CLIAgentEventSource, CLIAgentEventType, parse_event,
@@ -10,6 +10,7 @@ use super::event::{
 use super::{
     BlockedSource, CLIAgentInputEntrypoint, CLIAgentInputState, CLIAgentSession,
     CLIAgentSessionContext, CLIAgentSessionStatus, CLIAgentSessionsModel,
+    title_without_activity_mark,
 };
 use crate::ai::blocklist::{InputConfig, InputType};
 use crate::terminal::CLIAgent;
@@ -289,6 +290,7 @@ fn apply_event_preserves_input_session() {
         draft_text: None,
         custom_command_prefix: None,
         received_rich_notification: false,
+        title_reported_work: false,
     };
 
     let event = CLIAgentEvent {
@@ -324,6 +326,7 @@ fn is_remote_returns_true_when_remote_host_is_set() {
         remote_host: Some("user@devbox".to_owned()),
         custom_command_prefix: None,
         received_rich_notification: false,
+        title_reported_work: false,
     };
     assert!(session.is_remote());
 }
@@ -342,6 +345,7 @@ fn is_remote_returns_false_when_remote_host_is_none() {
         draft_text: None,
         custom_command_prefix: None,
         received_rich_notification: false,
+        title_reported_work: false,
     };
     assert!(!session.is_remote());
 }
@@ -411,6 +415,7 @@ fn session_start_sets_plugin_version() {
         remote_host: None,
         custom_command_prefix: None,
         received_rich_notification: false,
+        title_reported_work: false,
     };
 
     let event = CLIAgentEvent {
@@ -445,6 +450,7 @@ fn session_start_without_plugin_version_leaves_none() {
         remote_host: None,
         custom_command_prefix: None,
         received_rich_notification: false,
+        title_reported_work: false,
     };
 
     let event = CLIAgentEvent {
@@ -478,6 +484,7 @@ fn codex_session_not_rich_until_rich_notification() {
         draft_text: None,
         custom_command_prefix: None,
         received_rich_notification: false,
+        title_reported_work: false,
     };
     assert!(!session.supports_rich_status());
 
@@ -500,6 +507,7 @@ fn non_codex_session_rich_after_rich_notification() {
         draft_text: None,
         custom_command_prefix: None,
         received_rich_notification: false,
+        title_reported_work: false,
     };
     // No listener and no rich notification yet.
     assert!(!session.supports_rich_status());
@@ -532,6 +540,7 @@ fn blocked_claude_session_with_permission_state() -> CLIAgentSession {
         remote_host: None,
         custom_command_prefix: None,
         received_rich_notification: false,
+        title_reported_work: false,
     }
 }
 
@@ -679,6 +688,7 @@ fn permission_request_still_populates_summary_and_tool_fields() {
         remote_host: None,
         custom_command_prefix: None,
         received_rich_notification: false,
+        title_reported_work: false,
     };
 
     let event = CLIAgentEvent {
@@ -904,6 +914,7 @@ fn cli_agent_session(
         draft_text: None,
         custom_command_prefix: None,
         received_rich_notification,
+        title_reported_work: false,
     }
 }
 
@@ -1455,4 +1466,106 @@ fn second_ctrl_c_while_armed_reuses_the_existing_window() {
             );
         });
     });
+}
+
+fn session_status(
+    model: &ModelHandle<CLIAgentSessionsModel>,
+    app: &App,
+    view_id: EntityId,
+) -> (CLIAgentSessionStatus, bool) {
+    model.read(app, |m, _| {
+        let session = m.session(view_id).expect("session exists");
+        (session.status.clone(), session.reports_status())
+    })
+}
+
+#[test]
+fn claude_title_marks_drive_status_without_a_plugin() {
+    App::test((), |mut app| async move {
+        let model = app.add_singleton_model(|_| CLIAgentSessionsModel::new());
+        let view_id = EntityId::new();
+        model.update(&mut app, |m, ctx| {
+            m.set_session(
+                view_id,
+                cli_agent_session(CLIAgentSessionStatus::InProgress, false),
+                ctx,
+            );
+        });
+
+        // Resting at the first prompt says nothing yet.
+        model.update(&mut app, |m, ctx| {
+            m.update_from_title(view_id, "✳ Claude Code", ctx)
+        });
+        assert_eq!(
+            session_status(&model, &app, view_id),
+            (CLIAgentSessionStatus::InProgress, false)
+        );
+
+        model.update(&mut app, |m, ctx| {
+            m.update_from_title(view_id, "◐ Fix the login", ctx)
+        });
+        assert_eq!(
+            session_status(&model, &app, view_id),
+            (CLIAgentSessionStatus::InProgress, true)
+        );
+
+        model.update(&mut app, |m, ctx| {
+            m.update_from_title(view_id, "✳ Fix the login", ctx)
+        });
+        assert_eq!(
+            session_status(&model, &app, view_id),
+            (CLIAgentSessionStatus::Success, true)
+        );
+
+        // A title without a mark, such as the shell's, changes nothing.
+        model.update(&mut app, |m, ctx| {
+            m.update_from_title(view_id, "~/project", ctx)
+        });
+        assert_eq!(
+            session_status(&model, &app, view_id),
+            (CLIAgentSessionStatus::Success, true)
+        );
+    });
+}
+
+#[test]
+fn title_marks_are_ignored_once_a_plugin_reports_status() {
+    App::test((), |mut app| async move {
+        let model = app.add_singleton_model(|_| CLIAgentSessionsModel::new());
+        let view_id = EntityId::new();
+        model.update(&mut app, |m, ctx| {
+            m.set_session(
+                view_id,
+                cli_agent_session(
+                    CLIAgentSessionStatus::Blocked {
+                        message: None,
+                        source: BlockedSource::PermissionRequest,
+                    },
+                    true,
+                ),
+                ctx,
+            );
+        });
+
+        model.update(&mut app, |m, ctx| {
+            m.update_from_title(view_id, "◐ Fix the login", ctx)
+        });
+
+        let (status, _) = session_status(&model, &app, view_id);
+        assert!(matches!(status, CLIAgentSessionStatus::Blocked { .. }));
+    });
+}
+
+#[test]
+fn activity_marks_are_dropped_from_titles() {
+    assert_eq!(title_without_activity_mark("✳ Claude Code"), "Claude Code");
+    assert_eq!(
+        title_without_activity_mark("◐ Fix the login"),
+        "Fix the login"
+    );
+    assert_eq!(
+        title_without_activity_mark("✳\u{FE0F} Claude Code"),
+        "Claude Code"
+    );
+    assert_eq!(title_without_activity_mark("~/project"), "~/project");
 }

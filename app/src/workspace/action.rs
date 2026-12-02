@@ -9,6 +9,7 @@ use brasaui::geometry::vector::Vector2F;
 use brasaui::platform::Cursor;
 use brasaui::platform::keyboard::KeyCode;
 use brasaui::{EntityId, WeakViewHandle, WindowId};
+use enum_iterator::Sequence;
 use session_sharing_protocol::common::SessionId;
 use ui_components::lightbox;
 
@@ -18,6 +19,7 @@ use super::tab_settings::{
     VerticalTabsTabItemMode, VerticalTabsViewMode,
 };
 use super::view::{OnboardingTutorial, WorkspaceBanner};
+use crate::agent_usage::collect::UsageAgent;
 use crate::ai::agent::AIAgentExchangeId;
 use crate::ai::agent::api::ServerConversationToken;
 #[cfg(not(target_family = "wasm"))]
@@ -82,6 +84,26 @@ pub enum RestoreConversationLayout {
 pub enum TabContextMenuAnchor {
     Pointer(Vector2F),
     VerticalTabsKebab,
+}
+
+/// Which tabs the vertical tabs panel lists, by what their agents are doing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Sequence)]
+pub enum VerticalTabsStatusFilter {
+    #[default]
+    All,
+    /// An agent stopped and it is the user's turn: it finished, failed or asked something.
+    Waiting,
+    Working,
+}
+
+impl VerticalTabsStatusFilter {
+    pub fn label(self) -> &'static str {
+        match self {
+            VerticalTabsStatusFilter::All => "All",
+            VerticalTabsStatusFilter::Waiting => "Waiting",
+            VerticalTabsStatusFilter::Working => "Working",
+        }
+    }
 }
 
 /// Describes how the new-session dropdown menu was opened so the renderer
@@ -250,6 +272,8 @@ pub enum WorkspaceAction {
         hide_homepage: bool,
     },
     /// Opens a new tab running Claude Code in the active session's directory.
+    /// Shows the launcher that asks what to build and starts the chosen agent with that prompt.
+    OpenAgentLauncher,
     OpenClaudeCode {
         /// A first message for Claude Code, such as a failed command and its output.
         prompt: Option<String>,
@@ -402,6 +426,12 @@ pub enum WorkspaceAction {
     ToggleVerticalTabsPanel,
     OpenVerticalTabsPanel,
     ToggleVerticalTabsSettingsPopup,
+    SetVerticalTabsStatusFilter(VerticalTabsStatusFilter),
+    /// Shows the usage card of the vertical tabs panel with this agent.
+    SelectSidebarUsageAgent(UsageAgent),
+    ToggleVerticalTabsShowAgentUsage,
+    /// Shows or hides the tabs in the title bar, keeping the vertical tabs panel.
+    ToggleTitleBarTabs,
     SetVerticalTabsDisplayGranularity(VerticalTabsDisplayGranularity),
     SetVerticalTabsTabItemMode(VerticalTabsTabItemMode),
     SetVerticalTabsViewMode(VerticalTabsViewMode),
@@ -1002,6 +1032,7 @@ impl WorkspaceAction {
             | AddDefaultTab
             | AddTerminalTab { .. }
             | OpenClaudeCode { .. }
+            | OpenAgentLauncher
             | OpenInBrasaCode
             | OpenAgentUsage
             | ToggleClaudePlanLimits
@@ -1110,6 +1141,10 @@ impl WorkspaceAction {
             | ToggleRightPanel
             | OpenCodeReviewPanel(..)
             | ToggleVerticalTabsSettingsPopup
+            | SetVerticalTabsStatusFilter(_)
+            | SelectSidebarUsageAgent(_)
+            | ToggleVerticalTabsShowAgentUsage
+            | ToggleTitleBarTabs
             | SetVerticalTabsDisplayGranularity(_)
             | SetVerticalTabsTabItemMode(_)
             | SetVerticalTabsViewMode(_)

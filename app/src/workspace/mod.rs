@@ -742,6 +742,13 @@ pub fn init(app: &mut AppContext) {
         .with_key_binding(cmd_or_ctrl_shift("h"))
         .with_enabled(|| ContextFlag::CreateNewSession.is_enabled()),
         EditableBinding::new(
+            "workspace:open_agent_launcher",
+            BindingDescription::new("New agent session: ask what to build and pick the agent"),
+            WorkspaceAction::OpenAgentLauncher,
+        )
+        .with_context_predicate(id!("Workspace") & !id!("Workspace_PaneDragging"))
+        .with_enabled(|| ContextFlag::CreateNewSession.is_enabled()),
+        EditableBinding::new(
             "workspace:open_in_brasa_code",
             BindingDescription::new("Open the current folder in Brasa Code"),
             WorkspaceAction::OpenInBrasaCode,
@@ -751,6 +758,19 @@ pub fn init(app: &mut AppContext) {
             "workspace:open_agent_usage",
             BindingDescription::new("Open Agent Usage (tokens spent by AI agents)"),
             WorkspaceAction::OpenAgentUsage,
+        )
+        .with_context_predicate(id!("Workspace") & !id!("Workspace_PaneDragging")),
+        EditableBinding::new(
+            "workspace:toggle_title_bar_tabs",
+            BindingDescription::new("Tabs: Show or hide the tabs in the title bar"),
+            WorkspaceAction::ToggleTitleBarTabs,
+        )
+        .with_context_predicate(id!("Workspace") & !id!("Workspace_PaneDragging"))
+        .with_enabled(|| FeatureFlag::VerticalTabs.is_enabled()),
+        EditableBinding::new(
+            "workspace:toggle_vertical_tabs_agent_usage",
+            BindingDescription::new("Vertical Tabs: Show or hide the agent usage card"),
+            WorkspaceAction::ToggleVerticalTabsShowAgentUsage,
         )
         .with_context_predicate(id!("Workspace") & !id!("Workspace_PaneDragging")),
         EditableBinding::new(

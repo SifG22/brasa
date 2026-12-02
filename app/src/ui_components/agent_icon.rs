@@ -82,9 +82,9 @@ pub(crate) fn terminal_view_agent_icon_variant(
         is_ambient: is_cloud,
         cli_session: cli_agent_session.map(|session| CLISessionInputs {
             agent: session.agent,
-            has_listener: session.listener.is_some(),
+            has_listener: session.listener.is_some() || session.title_reported_work,
             status: session.status.to_conversation_status(),
-            supports_rich_status: session.supports_rich_status(),
+            supports_rich_status: session.reports_status(),
         }),
         selected_third_party_cli_agent: terminal_view
             .ambient_agent_view_model()
@@ -125,12 +125,12 @@ struct TerminalIconInputs {
 /// CLI-session-derived inputs for the terminal waterfall.
 struct CLISessionInputs {
     agent: CLIAgent,
-    /// Whether the session is backed by a plugin listener. Plugin-backed sessions report
-    /// rich status; command-detected sessions only know that an agent is running.
+    /// Whether something tells what the session is doing: a plugin listener, or the agent's own
+    /// terminal title. Sessions known only from their command just say that an agent is running.
     has_listener: bool,
     status: ConversationStatus,
-    /// Whether the agent's session handler exposes rich status (plugin-backed handlers report
-    /// rich status; Codex's OSC 9 handler does not).
+    /// Whether the session's status is trustworthy (plugin-backed handlers and marked terminal
+    /// titles report it; Codex's OSC 9 handler does not).
     supports_rich_status: bool,
 }
 

@@ -37,8 +37,11 @@ use crate::editor::EditorView;
 use crate::features::FeatureFlag;
 use crate::launch_configs::launch_config::LaunchConfig;
 use crate::menu::{MenuAction, MenuItem, MenuItemFields};
+use crate::pane_group::pane::IPaneType;
 use crate::pane_group::{PaneGroup, PaneId};
 use crate::shell_indicator::ShellIndicatorType;
+use crate::terminal::CLIAgent;
+use crate::terminal::cli_agent_sessions::CLIAgentSessionsModel;
 use crate::terminal::shared_session::SharedSessionStatus;
 use crate::terminal::shared_session::manager::Manager;
 use crate::terminal::shared_session::render_util::shared_session_indicator_color;
@@ -1045,6 +1048,10 @@ enum Indicator {
         conversation_status: Option<ConversationStatus>,
     },
     AmbientAgent,
+    /// A CLI agent such as Claude Code runs in the tab.
+    CliAgent(CLIAgent),
+    /// The tab is the page that starts an agent session.
+    AgentLauncher,
 }
 
 impl From<TerminalViewState> for Indicator {
@@ -1202,6 +1209,9 @@ impl<'a> TabComponent<'a> {
         let has_active_pane_state_indicator = !(matches!(pane_state_indicator, Indicator::None));
         let is_maximized = tab.pane_group.as_ref(ctx).is_focused_pane_maximized(ctx);
         let shell_indicator_type = tab.pane_group.as_ref(ctx).focused_shell_indicator_type(ctx);
+        let is_agent_launcher =
+            tab.pane_group.as_ref(ctx).focused_pane_id(ctx).pane_type() == IPaneType::AgentLauncher;
+        let cli_agent = Self::cli_agent_indicator(tab, ctx);
 
         // If a session is being shared, we want to show that indicator in the tab bar above all else.
         // Otherwise, if the tab indicator setting is explicitly turned off, we don't want to show any indicator.
@@ -1214,6 +1224,10 @@ impl<'a> TabComponent<'a> {
             Indicator::UnsavedChanges
         } else if FeatureFlag::CreatingSharedSessions.is_enabled() && is_being_shared {
             Indicator::Shared
+        } else if is_agent_launcher {
+            Indicator::AgentLauncher
+        } else if let Some(cli_agent) = cli_agent {
+            cli_agent
         } else if !should_show_indicators {
             Indicator::None
         } else if are_inputs_synced {
@@ -1329,6 +1343,16 @@ impl<'a> TabComponent<'a> {
         Some(Indicator::Agent {
             conversation_status,
         })
+    }
+
+    /// The brand icon of the CLI agent running in the focused session, if any.
+    fn cli_agent_indicator(tab: &TabData, app: &AppContext) -> Option<Indicator> {
+        let terminal_view = tab.pane_group.as_ref(app).focused_session_view(app)?;
+        let session = CLIAgentSessionsModel::as_ref(app).session(terminal_view.id())?;
+        if matches!(session.agent, CLIAgent::Unknown) {
+            return None;
+        }
+        Some(Indicator::CliAgent(session.agent))
     }
 
     /// Determine if this tab is the active tab.
@@ -1703,6 +1727,15 @@ impl<'a> TabComponent<'a> {
                     Some(Icon::Agent.to_brasaui_icon(icon_color).finish())
                 }
             }
+            Indicator::CliAgent(agent) => {
+                let theme = self.appearance.theme();
+                agent.chrome_logo(theme.main_text_color(theme.background()))
+            }
+            Indicator::AgentLauncher => Some(
+                Icon::NewConversation
+                    .to_brasaui_icon(self.appearance.theme().nonactive_ui_text_color())
+                    .finish(),
+            ),
             Indicator::AmbientAgent => {
                 // Always use the active tab font color for the ambient agent cloud icon, with a safe fallback.
                 let active_styles = self.styles.default.merge(self.styles.active);

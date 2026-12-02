@@ -254,11 +254,16 @@ pub(crate) fn plugin_manager_for_with_shell(
     path_env_var: Option<String>,
 ) -> Option<Box<dyn CliAgentPluginManager>> {
     match agent {
-        CLIAgent::Claude => Some(Box::new(ClaudeCodePluginManager::new(
-            shell_path,
-            shell_type,
-            path_env_var,
-        ))),
+        CLIAgent::Claude
+            if FeatureFlag::ClaudeNotifications.is_enabled()
+                && FeatureFlag::HOANotifications.is_enabled() =>
+        {
+            Some(Box::new(ClaudeCodePluginManager::new(
+                shell_path,
+                shell_type,
+                path_env_var,
+            )))
+        }
         CLIAgent::OpenCode
             if FeatureFlag::OpenCodeNotifications.is_enabled()
                 && FeatureFlag::HOANotifications.is_enabled() =>
@@ -285,7 +290,8 @@ pub(crate) fn plugin_manager_for_with_shell(
                 path_env_var,
             )))
         }
-        CLIAgent::OpenCode
+        CLIAgent::Claude
+        | CLIAgent::OpenCode
         | CLIAgent::Codex
         | CLIAgent::Gemini
         | CLIAgent::Grok

@@ -59,6 +59,7 @@ use crate::ai::blocklist::SerializedBlockListItem;
 use crate::terminal::available_shells::AvailableShell;
 use crate::terminal::block_filter::BlockFilterQuery;
 use crate::terminal::block_list_element::GridType;
+use crate::terminal::cli_agent_sessions::title_without_activity_mark;
 use crate::terminal::event::{
     BootstrappedEvent, Event, ExecutedExecutorCommandEvent, InitSubshellEvent,
     SourcedRcFileInSubshellEvent, SshLoginStatus, TerminalMode,
@@ -2387,10 +2388,12 @@ impl TerminalModel {
         self.custom_title.clone()
     }
 
-    /// Returns the terminal's natural title (set by ANSI escape sequences).
-    /// This does not include any custom title override.
+    /// Returns the terminal's natural title (set by ANSI escape sequences), without the activity
+    /// mark an agent may put before it. This does not include any custom title override.
     pub fn terminal_title(&self) -> Option<String> {
-        self.title.clone()
+        self.title
+            .as_deref()
+            .map(|title| title_without_activity_mark(title).to_owned())
     }
 
     /// Reports user input on the terminal as potential typeahead.

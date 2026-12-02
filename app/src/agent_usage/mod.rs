@@ -3,12 +3,16 @@
 pub mod collect;
 mod equal_height_row;
 pub mod limits;
+mod model;
+mod sidebar_card;
 pub mod stats;
 mod view;
 
 use std::collections::HashMap;
 
 use brasaui::{Entity, SingletonEntity, WindowId};
+pub use model::AgentUsageModel;
+pub use sidebar_card::{SidebarUsageCardState, render_sidebar_usage_card};
 pub use view::{AgentUsageView, AgentUsageViewEvent};
 
 use crate::workspace::PaneViewLocator;

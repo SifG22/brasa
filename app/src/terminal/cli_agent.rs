@@ -12,6 +12,7 @@ use brasa_completer::parsers::simple::top_level_command;
 use brasa_editor::content::buffer::Buffer;
 use brasa_editor::content::markdown::MarkdownStyle;
 use brasa_util::path::EscapeChar;
+use brasaui::elements::Element;
 use brasaui::{AppContext, SingletonEntity};
 use enum_iterator::Sequence;
 use markdown_parser::parse_markdown;
@@ -23,6 +24,7 @@ use crate::ai::agent::{AgentReviewCommentBatch, DiffSetHunk};
 use crate::ai::blocklist::CLAUDE_ORANGE;
 use crate::code::editor::line::EditorLineLocation;
 use crate::code_review::comments::AttachedReviewCommentTarget;
+use crate::themes::theme::Fill;
 use crate::ui_components::icons::Icon;
 use crate::workspaces::user_workspaces::UserWorkspaces;
 
@@ -405,6 +407,17 @@ impl CLIAgent {
         !matches!(self, CLIAgent::BrasaTui)
     }
 
+    /// This agent's logo for the app's chrome: in its own colors when it has them, otherwise in
+    /// Claude's orange or `text_color`, since the other brand colors are too dark to read there.
+    pub fn chrome_logo(&self, text_color: Fill) -> Option<Box<dyn Element>> {
+        let tint = if matches!(self, CLIAgent::Claude) {
+            self.brand_color().map(Fill::Solid).unwrap_or(text_color)
+        } else {
+            text_color
+        };
+        Some(self.icon()?.to_brasaui_logo(tint))
+    }
+
     /// Returns the brand color for this CLI agent, or `None` for unknown/custom agents.
     pub fn brand_color(&self) -> Option<ColorU> {
         match self {
@@ -483,7 +496,7 @@ impl CLIAgent {
         aliases: Option<&HashMap<SmolStr, String>>,
         ctx: &AppContext,
     ) -> Option<CLIAgent> {
-        let trimmed = command.trim_start();
+        let trimmed = after_leading_cd(command.trim_start());
         let first_word = Self::extract_first_command(trimmed, escape_char)?;
 
         // Resolve the full command through aliases. If the first word matches an
@@ -682,6 +695,27 @@ pub fn build_selection_line_range_prompt(
     end_line: usize,
 ) -> String {
     format!("{file_path} L{start_line}-L{end_line}")
+}
+
+/// `command` without a `cd <folder>;` or `cd <folder> &&` in front of it, which is how Brasa starts
+/// an agent in a folder of its choice. Any other command comes back whole.
+fn after_leading_cd(command: &str) -> &str {
+    let Some(rest) = command.strip_prefix("cd ") else {
+        return command;
+    };
+    let mut quote = None;
+    for (index, character) in rest.char_indices() {
+        match (quote, character) {
+            (None, '\'' | '"') => quote = Some(character),
+            (Some(open), _) if open == character => quote = None,
+            (None, ';') => return rest[index + 1..].trim_start(),
+            (None, '&') if rest[index..].starts_with("&&") => {
+                return rest[index + 2..].trim_start();
+            }
+            _ => {}
+        }
+    }
+    command
 }
 
 #[cfg(test)]

@@ -681,6 +681,7 @@ fn cli_prompt_submit_bypasses_cached_in_progress_for_claude_and_codex() {
                         draft_text: None,
                         custom_command_prefix: None,
                         received_rich_notification: false,
+                        title_reported_work: false,
                     },
                     ctx,
                 );

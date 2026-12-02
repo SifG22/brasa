@@ -1,4 +1,6 @@
-use brasaui_core::elements::Icon as BrasaUiIcon;
+use brasaui_core::Element;
+use brasaui_core::assets::asset_cache::AssetSource;
+use brasaui_core::elements::{CacheOption, Icon as BrasaUiIcon, Image};
 
 use crate::ui::theme::Fill;
 
@@ -156,6 +158,9 @@ pub enum Icon {
     ClockRewind,
     ClockLoader,
     Paperclip,
+    Shield,
+    ShieldOff,
+    TabKey,
     EnvVarCollection,
     CornerRight,
     DashedRectangle,
@@ -510,6 +515,9 @@ impl From<Icon> for &'static str {
             Icon::ClockRewind => "bundled/svg/clock-rewind.svg",
             Icon::ClockLoader => "bundled/svg/clock-loader.svg",
             Icon::Paperclip => "bundled/svg/paperclip.svg",
+            Icon::Shield => "bundled/svg/shield-check.svg",
+            Icon::ShieldOff => "bundled/svg/shield-off.svg",
+            Icon::TabKey => "bundled/svg/tab-key.svg",
             Icon::EnvVarCollection => "bundled/svg/env-var-collection.svg",
             Icon::CornerRight => "bundled/svg/corner-right.svg",
             Icon::DashedRectangle => "bundled/svg/dashed-rectangle.svg",
@@ -702,6 +710,22 @@ impl From<Icon> for &'static str {
 impl Icon {
     pub fn to_brasaui_icon(self, color: Fill) -> BrasaUiIcon {
         BrasaUiIcon::new(self.into(), color.into_solid())
+    }
+
+    /// The SVG of this logo in its own colors, for the logos that have one.
+    pub fn full_color_path(self) -> Option<&'static str> {
+        match self {
+            Icon::AntigravityLogo => Some("bundled/svg/antigravity-color.svg"),
+            _ => None,
+        }
+    }
+
+    /// This logo in its own colors when it has them, otherwise the icon in `tint`.
+    pub fn to_brasaui_logo(self, tint: Fill) -> Box<dyn Element> {
+        match self.full_color_path() {
+            Some(path) => Image::new(AssetSource::Bundled { path }, CacheOption::BySize).finish(),
+            None => self.to_brasaui_icon(tint).finish(),
+        }
     }
 
     pub fn icon_for_key(key: &str) -> Option<BrasaUiIcon> {

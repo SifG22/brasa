@@ -10097,6 +10097,7 @@ fn open_rich_input_for_terminal(terminal: &ViewHandle<TerminalView>, app: &mut A
                     draft_text: None,
                     custom_command_prefix: None,
                     received_rich_notification: false,
+                    title_reported_work: false,
                 },
                 ctx,
             );

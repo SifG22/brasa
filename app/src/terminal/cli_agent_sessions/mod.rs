@@ -176,6 +176,46 @@ pub struct CLIAgentSession {
     /// notification. Codex's OSC 9 fallback never sets it, so this is the
     /// single source of truth for whether the session is plugin-backed.
     pub received_rich_notification: bool,
+    /// Set once the agent's terminal title showed it working. From then on the title is trusted
+    /// to say whether the agent works or rests, unless a plugin reports richer status.
+    pub title_reported_work: bool,
+}
+
+/// What the mark before a terminal title says its agent is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TitleActivity {
+    Working,
+    Resting,
+}
+
+/// Reads the mark Claude Code puts before its terminal title: a turning one while it works, a
+/// still one while it rests or waits on the user. No other agent is known to mark its title.
+fn title_mark_activity(mark: char) -> Option<TitleActivity> {
+    match mark {
+        // Claude Code turned a braille dot before it switched to half circles.
+        '◐' | '◑' | '⠂' | '⠐' => Some(TitleActivity::Working),
+        '✳' => Some(TitleActivity::Resting),
+        _ => None,
+    }
+}
+
+fn title_activity(agent: CLIAgent, title: &str) -> Option<TitleActivity> {
+    if agent != CLIAgent::Claude {
+        return None;
+    }
+    title_mark_activity(title.trim_start().chars().next()?)
+}
+
+/// `title` without the activity mark an agent put before it, which Brasa shows as a status icon
+/// instead.
+pub fn title_without_activity_mark(title: &str) -> &str {
+    let trimmed = title.trim_start();
+    let mut chars = trimmed.chars();
+    match chars.next().and_then(title_mark_activity) {
+        // The mark may carry a variation selector that asks for its emoji form.
+        Some(_) => chars.as_str().trim_start_matches('\u{FE0F}').trim_start(),
+        None => title,
+    }
 }
 
 impl CLIAgentSession {
@@ -191,6 +231,17 @@ impl CLIAgentSession {
     /// an actual rich notification arrives.
     pub fn supports_rich_status(&self) -> bool {
         self.received_rich_notification
+    }
+
+    /// Whether `status` says what the agent is doing, from a plugin or from its terminal title.
+    pub fn reports_status(&self) -> bool {
+        self.received_rich_notification || self.title_reported_work
+    }
+
+    /// Whether `status` comes only from the terminal title, which cannot tell a finished turn
+    /// from a question to the user.
+    pub fn reports_status_by_title_only(&self) -> bool {
+        self.title_reported_work && !self.received_rich_notification
     }
 
     /// Whether the session is blocked on a `NeedsInput` notification, so nothing should be
@@ -492,9 +543,46 @@ impl CLIAgentSessionsModel {
                 draft_text: None,
                 custom_command_prefix: None,
                 received_rich_notification: false,
+                title_reported_work: false,
             },
             ctx,
         );
+    }
+
+    /// Updates the session's status from its terminal title, for agents that say what they are
+    /// doing only there. Does nothing once a plugin reports richer status.
+    pub fn update_from_title(
+        &mut self,
+        terminal_view_id: EntityId,
+        title: &str,
+        ctx: &mut ModelContext<Self>,
+    ) {
+        let Some(session) = self.sessions.get_mut(&terminal_view_id) else {
+            return;
+        };
+        if session.received_rich_notification {
+            return;
+        }
+        let status = match title_activity(session.agent, title) {
+            Some(TitleActivity::Working) => CLIAgentSessionStatus::InProgress,
+            // Before its first turn the agent rests at an empty prompt, with nothing to report.
+            Some(TitleActivity::Resting) if session.title_reported_work => {
+                CLIAgentSessionStatus::Success
+            }
+            Some(TitleActivity::Resting) | None => return,
+        };
+        if session.title_reported_work && session.status == status {
+            return;
+        }
+        session.title_reported_work = true;
+        session.status = status.clone();
+        ctx.emit(CLIAgentSessionsModelEvent::StatusChanged {
+            terminal_view_id,
+            agent: session.agent,
+            status,
+            is_prompt_submit: false,
+            session_context: Box::new(session.session_context.clone()),
+        });
     }
 
     pub fn remove_session(&mut self, terminal_view_id: EntityId, ctx: &mut ModelContext<Self>) {

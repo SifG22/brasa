@@ -307,6 +307,23 @@ fn test_detect_with_arguments() {
 }
 
 #[test]
+fn test_detect_after_a_leading_cd() {
+    App::test((), |mut app| async move {
+        app.update(|ctx| {
+            assert_eq!(
+                CLIAgent::detect(r"cd 'C:\Users\me\my; app'; codex 'fix it'", None, None, ctx),
+                Some(CLIAgent::Codex),
+            );
+            assert_eq!(
+                CLIAgent::detect("cd ~/app && claude", None, None, ctx),
+                Some(CLIAgent::Claude),
+            );
+            assert_eq!(CLIAgent::detect("cd claude", None, None, ctx), None);
+        });
+    });
+}
+
+#[test]
 fn test_grok_public_configuration() {
     assert_eq!(CLIAgent::Grok.command_prefix(), "grok");
     assert_eq!(CLIAgent::Grok.display_name(), "Grok Build");

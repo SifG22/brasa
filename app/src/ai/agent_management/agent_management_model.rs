@@ -158,8 +158,12 @@ impl AgentNotificationsModel {
                     let title = session_context
                         .display_title()
                         .unwrap_or_else(|| format!("{} completed", agent.display_name()));
+                    let waits_on_user_or_finished = CLIAgentSessionsModel::as_ref(ctx)
+                        .session(*terminal_view_id)
+                        .is_some_and(|session| session.reports_status_by_title_only());
                     let message = match agent {
                         CLIAgent::Codex => "Notification from Codex",
+                        _ if waits_on_user_or_finished => "Finished, or waiting for your answer.",
                         _ => "Task completed.",
                     };
                     let metadata = TerminalViewMetadata::lookup(*terminal_view_id, ctx);

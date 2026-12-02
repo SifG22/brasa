@@ -7,6 +7,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
 use brasa_cli::agent::Harness;
+use brasa_core::features::FeatureFlag;
 use brasa_core::safe_info;
 use brasa_harness_usage::extract_claude;
 use brasa_managed_secrets::ManagedSecretValue;
@@ -202,7 +203,7 @@ impl ThirdPartyHarness for ClaudeHarness {
     }
 
     fn requires_verified_platform_plugin(&self) -> bool {
-        true
+        FeatureFlag::ClaudeNotifications.is_enabled()
     }
 }
 

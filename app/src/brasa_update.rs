@@ -1,7 +1,8 @@
-//! Brasa's automatic updates on Windows. At most once a day, a few seconds after start, a worker
-//! thread reads [`MANIFEST_URL`]; when it names a newer version than this build it asks whether to
-//! install it. On yes it downloads that architecture's installer, checks its SHA-256 and starts it;
-//! the installer closes Brasa, updates it in place and reopens it.
+//! Brasa's automatic updates on Windows. A few seconds after start and then every
+//! [`CHECK_EVERY`], a worker thread reads [`MANIFEST_URL`]; when it names a newer version than this
+//! build it downloads that architecture's installer in the background, checks its SHA-256 and only
+//! then asks whether to install it. On yes it starts the installer, which closes Brasa, updates it
+//! in place and reopens it. On "not now" it asks again after [`ASK_AGAIN_AFTER`].
 //!
 //! The manifest, attached to every GitHub release next to its installers by the release workflow:
 //!
@@ -25,7 +26,9 @@ use serde_json::Value;
 /// newest release.
 const MANIFEST_URL: &str = "https://github.com/SifG22/brasa/releases/latest/download/latest.json";
 
-const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+
+const ASK_AGAIN_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Wait after start, so the question never interrupts the window opening.
 const START_DELAY: Duration = Duration::from_secs(10);
@@ -50,8 +53,13 @@ pub fn spawn(state_dir: PathBuf) {
         .spawn(move || {
             std::thread::sleep(START_DELAY);
             remove_old_installers(&std::env::temp_dir(), version);
-            if let Err(err) = check(&state_dir, version) {
-                log::info!("Update check: {err}");
+            loop {
+                match check(&state_dir, version) {
+                    Ok(Checked::InstallerStarted) => return,
+                    Ok(Checked::NothingToDo) => {}
+                    Err(err) => log::info!("Update check: {err}"),
+                }
+                std::thread::sleep(CHECK_EVERY);
             }
         });
     if let Err(err) = spawned {
@@ -86,28 +94,37 @@ fn now_secs() -> u64 {
         .unwrap_or_default()
 }
 
-/// The question shown to the user.
+/// The question shown to the user once the new version is downloaded.
 fn question(current: &str, latest: &str, notes: &str) -> String {
-    let mut text = format!("A new version of Brasa is available: {latest} (you have {current}).");
+    let mut text = format!("Brasa {latest} is ready to install (you have {current}).");
+    let notes = plain_text(notes);
     if !notes.is_empty() {
         text.push_str("\n\n");
-        text.push_str(notes);
+        text.push_str(&notes);
     }
-    text.push_str("\n\nDownload and install it now? Brasa will close to update and reopen.");
+    text.push_str("\n\nInstall it now? Brasa will close to update and reopen.");
     text
 }
 
-fn check(state_dir: &Path, current: &str) -> Result<(), String> {
+/// Release notes without their Markdown emphasis, which a message box would show as is.
+fn plain_text(notes: &str) -> String {
+    notes.replace(['*', '`'], "").trim().to_owned()
+}
+
+enum Checked {
+    NothingToDo,
+    InstallerStarted,
+}
+
+fn check(state_dir: &Path, current: &str) -> Result<Checked, String> {
     let mut state = read_state(state_dir);
     let last = state.get("lastCheck").and_then(Value::as_u64).unwrap_or(0);
-    if now_secs().saturating_sub(last) < CHECK_EVERY.as_secs() {
-        return Ok(());
+    // Half the period, so that several Brasa processes check about once per period between them.
+    if now_secs().saturating_sub(last) < CHECK_EVERY.as_secs() / 2 {
+        return Ok(Checked::NothingToDo);
     }
-    let skipped = state
-        .get("skipped")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    state = serde_json::json!({"lastCheck": now_secs(), "skipped": skipped});
+    let postponed = state.get("postponed").cloned().unwrap_or(Value::Null);
+    state = serde_json::json!({"lastCheck": now_secs(), "postponed": postponed});
     write_state(state_dir, &state);
 
     let body = curl(current, &["--max-time", "20", MANIFEST_URL])?;
@@ -120,8 +137,13 @@ fn check(state_dir: &Path, current: &str) -> Result<(), String> {
         .get("version")
         .and_then(Value::as_str)
         .ok_or("manifest has no version")?;
-    if !is_newer(latest, current) || skipped.as_deref() == Some(latest) {
-        return Ok(());
+    let is_postponed = postponed.get("version").and_then(Value::as_str) == Some(latest)
+        && postponed
+            .get("at")
+            .and_then(Value::as_u64)
+            .is_some_and(|at| now_secs().saturating_sub(at) < ASK_AGAIN_AFTER.as_secs());
+    if !is_newer(latest, current) || is_postponed {
+        return Ok(Checked::NothingToDo);
     }
     let arch = if cfg!(target_arch = "aarch64") {
         "arm64"
@@ -150,31 +172,38 @@ fn check(state_dir: &Path, current: &str) -> Result<(), String> {
         .take(600)
         .collect();
 
-    if !ask_yes_no("Update Brasa", &question(current, latest, &notes)) {
-        if let Some(fields) = state.as_object_mut() {
-            fields.insert("skipped".into(), Value::String(latest.to_owned()));
+    let file = std::env::temp_dir().join(installer_name(latest, arch));
+    // A download from an earlier check that was not installed is reused.
+    if sha256(&file).ok().as_deref() != Some(sha.as_str()) {
+        let path = file.to_str().ok_or("temp path is not UTF-8")?;
+        let downloaded = curl(current, &["--max-time", "900", "-o", path, url])
+            .and_then(|_| sha256(&file))
+            .and_then(|got| {
+                if got == sha {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "installer checksum mismatch: expected {sha}, got {got}"
+                    ))
+                }
+            });
+        if let Err(err) = downloaded {
+            let _ = std::fs::remove_file(&file);
+            return Err(err);
         }
-        write_state(state_dir, &state);
-        return Ok(());
     }
 
-    let file = std::env::temp_dir().join(installer_name(latest, arch));
-    let path = file.to_str().ok_or("temp path is not UTF-8")?;
-    let downloaded = curl(current, &["--max-time", "900", "-o", path, url])
-        .and_then(|_| sha256(&file))
-        .and_then(|got| {
-            if got == sha {
-                Ok(())
-            } else {
-                Err(format!(
-                    "installer checksum mismatch: expected {sha}, got {got}"
-                ))
-            }
-        });
-    if let Err(err) = downloaded {
-        let _ = std::fs::remove_file(&file);
-        return Err(err);
+    if !ask_yes_no("Update Brasa", &question(current, latest, &notes)) {
+        if let Some(fields) = state.as_object_mut() {
+            fields.insert(
+                "postponed".into(),
+                serde_json::json!({"version": latest, "at": now_secs()}),
+            );
+        }
+        write_state(state_dir, &state);
+        return Ok(Checked::NothingToDo);
     }
+
     Command::new(&file)
         .args([
             "/SILENT",
@@ -184,7 +213,7 @@ fn check(state_dir: &Path, current: &str) -> Result<(), String> {
         ])
         .spawn()
         .map_err(|err| format!("could not start the installer: {err}"))?;
-    Ok(())
+    Ok(Checked::InstallerStarted)
 }
 
 fn installer_name(version: &str, arch: &str) -> String {
@@ -307,7 +336,7 @@ fn parse_certutil(text: &str) -> Option<String> {
 #[cfg(windows)]
 fn ask_yes_no(title: &str, text: &str) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
-        IDYES, MB_ICONINFORMATION, MB_SETFOREGROUND, MB_YESNO, MessageBoxW,
+        IDYES, MB_ICONINFORMATION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
     };
     use windows::core::HSTRING;
 
@@ -317,7 +346,7 @@ fn ask_yes_no(title: &str, text: &str) -> bool {
             None,
             &HSTRING::from(text),
             &HSTRING::from(title),
-            MB_YESNO | MB_ICONINFORMATION | MB_SETFOREGROUND,
+            MB_YESNO | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST,
         )
     };
     answer == IDYES

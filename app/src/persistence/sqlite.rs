@@ -1212,7 +1212,8 @@ fn save_pane_state(
         LeafContents::AIDocument(_) => AI_DOCUMENT_PANE_KIND,
         LeafContents::EnvironmentManagement(_)
         | LeafContents::NetworkLog
-        | LeafContents::AgentUsage => {
+        | LeafContents::AgentUsage
+        | LeafContents::AgentLauncher(_) => {
             // These pane types are filtered out before this function is
             // called; see `LeafContents::is_persisted` and the skip in
             // `save_app_state`. Reaching this arm would mean a `pane_nodes`
@@ -1440,7 +1441,7 @@ fn save_pane_state(
                 .values(ambient_agent_pane)
                 .execute(conn)?;
         }
-        LeafContents::NetworkLog | LeafContents::AgentUsage => {
+        LeafContents::NetworkLog | LeafContents::AgentUsage | LeafContents::AgentLauncher(_) => {
             // Unreachable: filtered by `is_persisted` in `save_app_state`.
         }
     }

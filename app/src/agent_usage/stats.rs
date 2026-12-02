@@ -123,6 +123,8 @@ pub struct ModelStats {
     pub name: String,
     pub provider: Provider,
     pub totals: Totals,
+    /// The agent that used the model, when no other did.
+    pub only_agent: Option<UsageAgent>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -247,6 +249,7 @@ pub fn summarize(
 
     let mut models: HashMap<String, ModelStats> = HashMap::new();
     let mut model_sessions: HashMap<String, HashSet<usize>> = HashMap::new();
+    let mut model_agents: HashMap<String, HashSet<UsageAgent>> = HashMap::new();
     for record in &window.records {
         let record = &data.records[*record];
         let Some(model) = &record.model else {
@@ -257,10 +260,15 @@ pub fn summarize(
             name: name.clone(),
             provider: Provider::for_model(model),
             totals: Totals::default(),
+            only_agent: None,
         });
         stats.totals.input_tokens += record.input_tokens;
         stats.totals.cached_tokens += record.cached_tokens;
         stats.totals.output_tokens += record.output_tokens;
+        model_agents
+            .entry(name.clone())
+            .or_default()
+            .insert(data.sessions[record.session].agent);
         if !data.sessions[record.session].is_subagent {
             model_sessions
                 .entry(name)
@@ -274,6 +282,10 @@ pub fn summarize(
             stats.totals.tasks = model_sessions
                 .get(&stats.name)
                 .map_or(0, |s| s.len() as u64);
+            stats.only_agent = model_agents
+                .get(&stats.name)
+                .filter(|agents| agents.len() == 1)
+                .and_then(|agents| agents.iter().next().copied());
             stats
         })
         .collect();

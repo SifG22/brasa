@@ -1,5 +1,6 @@
 #![allow(clippy::doc_lazy_continuation)]
 
+mod agent_launcher;
 mod agent_usage;
 mod ai;
 mod alloc;
@@ -207,19 +208,6 @@ use ::settings::{Setting, ToggleableSetting};
 use anyhow::Context;
 use anyhow::{Result, anyhow};
 use appearance::{Appearance, AppearanceManager};
-use channel::ChannelState;
-use interval_timer::IntervalTimer;
-use itertools::Itertools;
-#[cfg(feature = "integration_tests")]
-pub use persistence::testing as sqlite_testing;
-use referral_theme_status::ReferralThemeStatus;
-use server::server_api::ServerApiProvider;
-use settings::{ExtraMetaKeys, PrivacySettings};
-#[cfg(feature = "local_fs")]
-use shellexpand::tilde;
-use terminal::input;
-use terminal::session_settings::SessionSettings;
-use url::Url;
 // Re-export the debounce function to simplify imports.
 pub use brasa_core::r#async::debounce;
 use brasa_core::execution_mode::{AppExecutionMode, ExecutionMode};
@@ -240,6 +228,19 @@ use brasaui::platform::TerminationMode;
 use brasaui::platform::app::{ApproveTerminateResult, TerminationRequestSource};
 use brasaui::windowing::state::ApplicationStage;
 use brasaui::{App, AppContext, Event, SingletonEntity, WindowId};
+use channel::ChannelState;
+use interval_timer::IntervalTimer;
+use itertools::Itertools;
+#[cfg(feature = "integration_tests")]
+pub use persistence::testing as sqlite_testing;
+use referral_theme_status::ReferralThemeStatus;
+use server::server_api::ServerApiProvider;
+use settings::{ExtraMetaKeys, PrivacySettings};
+#[cfg(feature = "local_fs")]
+use shellexpand::tilde;
+use terminal::input;
+use terminal::session_settings::SessionSettings;
+use url::Url;
 use window_settings::WindowSettings;
 use workflows::manager::WorkflowManager;
 use workspace::sync_inputs::SyncedInputState;
@@ -1920,6 +1921,8 @@ pub(crate) fn initialize_app(
     ctx.add_singleton_model(|_| ExecutionProfileEditorManager::default());
     ctx.add_singleton_model(|_| NetworkLogPaneManager::default());
     ctx.add_singleton_model(|_| agent_usage::AgentUsagePaneManager::default());
+    ctx.add_singleton_model(agent_usage::AgentUsageModel::new);
+    ctx.add_singleton_model(|_| agent_launcher::AgentLauncherModel::default());
     ctx.add_singleton_model(|_| pricing::PricingInfoModel::new());
     ctx.add_singleton_model(ai::pricing_promotion::PricingPromotionState::new);
     ctx.add_singleton_model(|ctx| {

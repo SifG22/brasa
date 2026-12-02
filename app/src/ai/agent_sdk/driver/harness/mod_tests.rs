@@ -260,6 +260,7 @@ fn cli_activity_refreshes_metadata_without_saving_until_turn_completion() {
                     draft_text: None,
                     custom_command_prefix: None,
                     received_rich_notification: false,
+                    title_reported_work: false,
                 },
                 ctx,
             );

@@ -1,9 +1,11 @@
 //! This module contains the implementation of `BackingView` for `TerminalView`, as well as
 //! business logic for integrating the terminal view with the pane infra (`crate::pane_group`).
+use std::path::Path;
+
 use brasa_core::context_flag::ContextFlag;
 use brasaui::elements::{
     ConstrainedBox, CrossAxisAlignment, Empty, Flex, MainAxisAlignment, MainAxisSize,
-    ParentElement, Shrinkable,
+    ParentElement, Shrinkable, Text,
 };
 use brasaui::prelude::{ChildView, Container};
 use brasaui::text_layout::ClipConfig;
@@ -46,7 +48,7 @@ use crate::terminal::shared_session::SharedSessionActionSource;
 use crate::terminal::shared_session::manager::Manager;
 use crate::terminal::shared_session::participant_avatar_view::render_participants_and_role_elements;
 use crate::terminal::shared_session::render_util::shared_session_indicator_color;
-use crate::terminal::{TerminalManager, TerminalView};
+use crate::terminal::{CLIAgent, TerminalManager, TerminalView};
 use crate::ui_components::agent_icon::terminal_view_agent_icon_variant;
 use crate::ui_components::buttons::icon_button_with_color;
 use crate::ui_components::icon_with_status::render_icon_with_status;
@@ -109,10 +111,12 @@ impl TerminalView {
     }
 
     pub fn refresh_pane_header(&mut self, ctx: &mut ViewContext<Self>) {
-        let is_active_session = self.is_active_session(ctx);
+        // The marker only tells split panes apart.
+        let shows_active_marker =
+            self.is_active_session(ctx) && self.split_pane_state(ctx).is_in_split_pane();
         self.pane_configuration
             .update(ctx, move |pane_config, ctx| {
-                pane_config.set_show_active_pane_indicator(is_active_session, ctx);
+                pane_config.set_show_active_pane_indicator(shows_active_marker, ctx);
                 pane_config.refresh_pane_header_overflow_menu_items(ctx);
             });
     }
@@ -285,7 +289,13 @@ impl TerminalView {
 
         let appearance = Appearance::as_ref(app);
         let pane_config = self.pane_configuration.as_ref(app);
-        let title = pane_config.title().to_owned();
+        let header_cli_agent = self.header_cli_agent(app);
+        let title = match header_cli_agent {
+            Some(agent) if !self.is_using_conversation_for_pane_header_title => {
+                agent.display_name().to_owned()
+            }
+            _ => pane_config.title().to_owned(),
+        };
         let clip_config = if self.is_using_conversation_for_pane_header_title {
             ClipConfig::ellipsis()
         } else {
@@ -568,6 +578,23 @@ impl TerminalView {
         }
     }
 
+    /// The CLI agent running in this terminal, which the pane header names.
+    fn header_cli_agent(&self, app: &AppContext) -> Option<CLIAgent> {
+        let session = CLIAgentSessionsModel::as_ref(app).session(self.id())?;
+        (!matches!(session.agent, CLIAgent::Unknown)).then_some(session.agent)
+    }
+
+    /// The CLI agent named at the left of the header, in place of the centered title.
+    fn header_cli_agent_label(&self, app: &AppContext) -> Option<CLIAgent> {
+        if self.is_using_conversation_for_pane_header_title
+            || self.shared_session.is_some()
+            || self.is_cloud_agent_session(app)
+        {
+            return None;
+        }
+        self.header_cli_agent(app)
+    }
+
     fn render_terminal_pane_header(
         &self,
         header_ctx: &view::HeaderRenderContext,
@@ -577,8 +604,21 @@ impl TerminalView {
             && self.agent_view_controller.as_ref(app).is_fullscreen();
         let parent_conversation_header_card = self.render_parent_conversation_header_card(app);
 
-        let left = self.maybe_render_header_back_button(app);
-        let center = self.render_header_title(is_fullscreen_agent_view, header_ctx, app);
+        let back_button = self.maybe_render_header_back_button(app);
+        let (left, center) = match self.header_cli_agent_label(app) {
+            Some(agent) => (
+                Flex::row()
+                    .with_cross_axis_alignment(CrossAxisAlignment::Center)
+                    .with_child(back_button)
+                    .with_child(render_cli_agent_label(agent, app))
+                    .finish(),
+                Empty::new().finish(),
+            ),
+            None => (
+                back_button,
+                self.render_header_title(is_fullscreen_agent_view, header_ctx, app),
+            ),
+        };
         let (right, min_actions_width) = self.render_header_actions(header_ctx, app);
 
         let header = render_three_column_header(
@@ -734,6 +774,7 @@ impl BackingView for TerminalView {
             && self.agent_view_controller.as_ref(app).is_fullscreen();
         is_shared
             || is_fullscreen_agent_view
+            || self.header_cli_agent(app).is_some()
             || FeatureFlag::ContextWindowUsageV2.is_enabled()
                 && self.split_pane_state(app).is_in_split_pane()
     }
@@ -1153,9 +1194,10 @@ impl TerminalView {
     }
 
     fn selected_cli_agent_title_for_chrome(&self, ctx: &AppContext) -> Option<String> {
-        let session = CLIAgentSessionsModel::as_ref(ctx)
-            .session(self.view_id)
-            .filter(|session| session.listener.is_some())?;
+        let session = CLIAgentSessionsModel::as_ref(ctx).session(self.view_id)?;
+        if session.listener.is_none() {
+            return self.cli_agent_folder_title(session.agent);
+        }
 
         if *TabSettings::as_ref(ctx).use_latest_user_prompt_as_conversation_title_in_tab_names {
             session
@@ -1166,6 +1208,44 @@ impl TerminalView {
             session.session_context.title_like_text()
         }
     }
+
+    /// The folder name that titles a session of `agent` whose agent doesn't report a title.
+    pub(crate) fn cli_agent_folder_title(&self, agent: CLIAgent) -> Option<String> {
+        if matches!(agent, CLIAgent::Unknown) {
+            return None;
+        }
+        let pwd = self.pwd()?;
+        Path::new(&pwd)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    }
+}
+
+fn render_cli_agent_label(agent: CLIAgent, app: &AppContext) -> Box<dyn Element> {
+    let appearance = Appearance::as_ref(app);
+    let theme = appearance.theme();
+    let mut row = Flex::row()
+        .with_spacing(6.)
+        .with_cross_axis_alignment(CrossAxisAlignment::Center);
+    if let Some(logo) = agent.chrome_logo(theme.main_text_color(theme.background())) {
+        let size = appearance.ui_font_size() + 2.;
+        row.add_child(
+            ConstrainedBox::new(logo)
+                .with_width(size)
+                .with_height(size)
+                .finish(),
+        );
+    }
+    row.add_child(
+        Text::new_inline(
+            agent.display_name(),
+            appearance.ui_font_family(),
+            appearance.ui_font_size(),
+        )
+        .with_color(theme.main_text_color(theme.background()).into())
+        .finish(),
+    );
+    row.finish()
 }
 
 fn default_agent_conversation_title(is_ambient_agent: bool) -> String {

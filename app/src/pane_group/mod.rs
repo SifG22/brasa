@@ -71,9 +71,9 @@ use crate::ai_assistant::AskAIType;
 #[cfg(feature = "local_fs")]
 use crate::app_state::CodePaneSnapShot;
 use crate::app_state::{
-    self, AIFactPaneSnapshot, BranchSnapshot, EnvVarCollectionPaneSnapshot, LeafContents,
-    LeafSnapshot, NotebookPaneSnapshot, PaneNodeSnapshot, PaneUuid, SettingsPaneSnapshot,
-    TerminalPaneSnapshot, WorkflowPaneSnapshot,
+    self, AIFactPaneSnapshot, AgentLauncherPaneSnapshot, BranchSnapshot,
+    EnvVarCollectionPaneSnapshot, LeafContents, LeafSnapshot, NotebookPaneSnapshot,
+    PaneNodeSnapshot, PaneUuid, SettingsPaneSnapshot, TerminalPaneSnapshot, WorkflowPaneSnapshot,
 };
 use crate::appearance::Appearance;
 use crate::auth::AuthStateProvider;
@@ -191,6 +191,7 @@ use focus_state::PaneGroupFocusState;
 mod tests;
 
 use brasa_errors::report_error;
+pub use pane::agent_launcher_pane::AgentLauncherPane;
 pub use pane::agent_usage_pane::AgentUsagePane;
 pub use pane::ai_document_pane::AIDocumentPane;
 pub use pane::ai_fact_pane::AIFactPane;
@@ -2007,6 +2008,20 @@ impl PaneGroup {
             }
             LeafContents::AgentUsage => {
                 let pane: Box<dyn AnyPaneContent + 'static> = Box::new(AgentUsagePane::new(ctx));
+                let pane_id = pane.as_pane().id();
+                pane_contents.insert(pane_id, pane);
+                let focus = InitialFocus {
+                    focused_pane: leaf.is_focused.then_some(pane_id),
+                    active_session: None,
+                };
+                Ok((PaneData::new(pane_id), focus))
+            }
+            LeafContents::AgentLauncher(snapshot) => {
+                let pane: Box<dyn AnyPaneContent + 'static> = Box::new(AgentLauncherPane::new(
+                    snapshot.cwd.clone(),
+                    snapshot.is_powershell,
+                    ctx,
+                ));
                 let pane_id = pane.as_pane().id();
                 pane_contents.insert(pane_id, pane);
                 let focus = InitialFocus {
@@ -6592,6 +6607,55 @@ impl PaneGroup {
         self.replace_pane(loading_pane_id, pane_data, false, ctx)
     }
 
+    /// Replaces an agent launcher page with a terminal in `startup_directory` that runs `command`
+    /// when there is one.
+    pub(crate) fn replace_agent_launcher_with_terminal(
+        &mut self,
+        launcher_pane_id: PaneId,
+        startup_directory: Option<PathBuf>,
+        command: Option<String>,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        let uuid = Uuid::new_v4();
+        let resources = TerminalViewResources {
+            tips_completed: self.tips_completed.clone(),
+            server_api: self.server_api.clone(),
+            model_event_sender: self.model_event_sender.clone(),
+        };
+        let view_bounds = Self::estimated_view_bounds(ctx);
+        let (view, terminal_manager) = PaneGroup::create_session(
+            startup_directory.filter(|path| path.is_dir()),
+            HashMap::new(),
+            uuid.as_bytes(),
+            IsSharedSessionCreator::No,
+            resources,
+            None,
+            None,
+            self.user_default_shell_unsupported_banner_model_handle
+                .clone(),
+            view_bounds.size(),
+            self.model_event_sender.clone(),
+            None, // chosen_shell
+            None, // initial_input_config
+            ctx,
+        );
+        let pane_data = TerminalPane::new(
+            uuid.as_bytes().to_vec(),
+            terminal_manager,
+            view.clone(),
+            self.model_event_sender.clone(),
+            ctx,
+        );
+        if !self.replace_pane(launcher_pane_id, pane_data, false, ctx) {
+            return;
+        }
+        if let Some(command) = command {
+            view.update(ctx, |terminal, ctx| {
+                terminal.execute_command_or_set_pending(&command, ctx);
+            });
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn add_session(
         &mut self,
@@ -7098,6 +7162,12 @@ impl PaneGroup {
     /// focused pane, if a non-terminal pane is focused.
     pub fn active_session_view(&self, ctx: &AppContext) -> Option<ViewHandle<TerminalView>> {
         self.terminal_view_from_pane_id(self.active_session_id(ctx)?, ctx)
+    }
+
+    /// The folder and shell of the focused pane when it is a "New session" page.
+    pub fn focused_agent_launcher(&self, ctx: &AppContext) -> Option<AgentLauncherPaneSnapshot> {
+        self.downcast_pane_by_id::<AgentLauncherPane>(self.focused_pane_id(ctx))
+            .map(|pane| pane.launcher_snapshot(ctx))
     }
 
     /// The terminal view backing the _focused_ terminal session. This will be the same

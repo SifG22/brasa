@@ -8,6 +8,7 @@
 //! The [`PaneContent`] interface requires implementers to maintain a [`PaneId`] for their pane.
 //! The [`PaneId`] must be created via a [`PaneView<BackingView>`]. The [`PaneId`] is consequently
 //! used to render a [`PaneView`] which internally renders the pane, including the [`BackingView`].
+pub(super) mod agent_launcher_pane;
 pub(super) mod agent_usage_pane;
 pub(super) mod ai_document_pane;
 pub(super) mod ai_fact_pane;
@@ -45,6 +46,7 @@ use url::Url;
 
 pub use self::view::{PaneHeaderAction, PaneHeaderCustomAction, PaneView, PaneViewEvent};
 use super::{ActivationReason, LeafContents, PaneGroup, PaneGroupAction};
+use crate::agent_launcher::AgentLauncherView;
 use crate::agent_usage::AgentUsageView;
 use crate::ai::ai_document_view::AIDocumentView;
 use crate::ai::blocklist::inline_action::code_diff_view::CodeDiffView;
@@ -149,6 +151,7 @@ pub(crate) enum IPaneType {
     GetStarted,
     NetworkLog,
     AgentUsage,
+    AgentLauncher,
     DeferredPlaceholder,
     /// A pane type only for tests.
     #[cfg(test)]
@@ -174,6 +177,7 @@ impl Display for IPaneType {
             IPaneType::GetStarted => write!(f, "GetStarted"),
             IPaneType::NetworkLog => write!(f, "Network Log"),
             IPaneType::AgentUsage => write!(f, "Agent Usage"),
+            IPaneType::AgentLauncher => write!(f, "Agent Launcher"),
             IPaneType::DeferredPlaceholder => write!(f, "Placeholder"),
             #[cfg(test)]
             IPaneType::Dummy => write!(f, "Dummy"),
@@ -276,6 +280,11 @@ impl PaneId {
     /// Creates a [`PaneId`] from a [`ViewContext<PaneView<NetworkLogView>>`].
     pub fn from_network_log_pane_ctx(ctx: &ViewContext<PaneView<NetworkLogView>>) -> Self {
         Self::new_from_ctx(IPaneType::NetworkLog, ctx)
+    }
+
+    /// Creates a [`PaneId`] from a [`ViewContext<PaneView<AgentLauncherView>>`].
+    pub fn from_agent_launcher_pane_ctx(ctx: &ViewContext<PaneView<AgentLauncherView>>) -> Self {
+        Self::new_from_ctx(IPaneType::AgentLauncher, ctx)
     }
 
     /// Creates a [`PaneId`] from a [`ViewContext<PaneView<AgentUsageView>>`].
@@ -385,6 +394,13 @@ impl PaneId {
         network_log_pane_view: &ViewHandle<PaneView<NetworkLogView>>,
     ) -> Self {
         Self::new(IPaneType::NetworkLog, network_log_pane_view)
+    }
+
+    /// Creates a [`PaneId`] from a [`PaneView<AgentLauncherView>`] entity ID.
+    pub fn from_agent_launcher_pane_view(
+        agent_launcher_pane_view: &ViewHandle<PaneView<AgentLauncherView>>,
+    ) -> Self {
+        Self::new(IPaneType::AgentLauncher, agent_launcher_pane_view)
     }
 
     /// Creates a [`PaneId`] from a [`PaneView<AgentUsageView>`] entity ID.
@@ -515,6 +531,9 @@ impl PaneId {
             }
             IPaneType::AgentUsage => {
                 ChildView::<PaneView<AgentUsageView>>::with_id(self.0.pane_view_id).finish()
+            }
+            IPaneType::AgentLauncher => {
+                ChildView::<PaneView<AgentLauncherView>>::with_id(self.0.pane_view_id).finish()
             }
             IPaneType::DeferredPlaceholder => brasaui::elements::Empty::new().finish(),
             #[cfg(test)]

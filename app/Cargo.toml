@@ -5,7 +5,7 @@ description = "A fast, modern terminal with Claude built in"
 edition = "2024"
 autobins = false
 name = "brasa"
-version = "0.2.2"
+version = "0.3.0"
 publish.workspace = true
 license.workspace = true
 
@@ -663,7 +663,6 @@ default = [
     "configurable_toolbar",
     "transfer_control_tool",
     "hoa_notifications",
-    "open_code_notifications",
     "cli_agent_rich_input",
     "vertical_tabs",
     "vertical_tabs_summary_mode",
@@ -673,8 +672,6 @@ default = [
     "agent_harness",
     "hoa_onboarding_flow",
     "hoa_remote_control",
-    "codex_notifications",
-    "codex_plugin",
     "trim_trailing_blank_lines",
     "skip_firebase_anonymous_user",
     "settings_file",
