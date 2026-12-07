@@ -206,6 +206,7 @@ pub use pane::network_log_pane::NetworkLogPane;
 pub use pane::notebook_pane::NotebookPane;
 pub use pane::settings_pane::SettingsPane;
 pub use pane::terminal_pane::TerminalPane;
+pub use pane::web_pane::WebPane;
 pub use pane::workflow_pane::WorkflowPane;
 pub use pane::{
     AnyPaneContent, BackingView, PaneConfiguration, PaneConfigurationEvent, PaneContent, PaneEvent,
@@ -220,6 +221,19 @@ pub use crate::code_review::CodeReviewPanelArg;
 /// Binding name for the action that toggles maximizing the active pane. Shared so
 /// the pane header menu item can surface the same shortcut the binding resolves to.
 pub const TOGGLE_MAXIMIZE_PANE_BINDING_NAME: &str = "pane_group:toggle_maximize_pane";
+
+/// The columns a tab gets from panes opened beside the others; after them, they go below the
+/// focused pane.
+const MAX_BESIDE_COLUMNS: usize = 3;
+
+/// Where a pane opened beside the others of a tab goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BesidePlacement {
+    /// A new column at the right of the tab, focused.
+    Column,
+    /// Below the focused pane, which keeps the focus, with `flex` of the space of a sibling.
+    BelowFocused { flex: f32 },
+}
 
 lazy_static! {
     // The value to use as the initial window bounds if we are unable to
@@ -2008,6 +2022,17 @@ impl PaneGroup {
             }
             LeafContents::AgentUsage => {
                 let pane: Box<dyn AnyPaneContent + 'static> = Box::new(AgentUsagePane::new(ctx));
+                let pane_id = pane.as_pane().id();
+                pane_contents.insert(pane_id, pane);
+                let focus = InitialFocus {
+                    focused_pane: leaf.is_focused.then_some(pane_id),
+                    active_session: None,
+                };
+                Ok((PaneData::new(pane_id), focus))
+            }
+            LeafContents::WebPreview(snapshot) => {
+                let pane: Box<dyn AnyPaneContent + 'static> =
+                    Box::new(WebPane::new(snapshot.url.clone(), ctx));
                 let pane_id = pane.as_pane().id();
                 pane_contents.insert(pane_id, pane);
                 let focus = InitialFocus {
@@ -6608,12 +6633,14 @@ impl PaneGroup {
     }
 
     /// Replaces an agent launcher page with a terminal in `startup_directory` that runs `command`
-    /// when there is one.
+    /// when there is one, and opens a terminal at its right for each of `companions`, which run
+    /// beside it.
     pub(crate) fn replace_agent_launcher_with_terminal(
         &mut self,
         launcher_pane_id: PaneId,
         startup_directory: Option<PathBuf>,
         command: Option<String>,
+        companions: Vec<String>,
         ctx: &mut ViewContext<Self>,
     ) {
         let uuid = Uuid::new_v4();
@@ -6624,7 +6651,7 @@ impl PaneGroup {
         };
         let view_bounds = Self::estimated_view_bounds(ctx);
         let (view, terminal_manager) = PaneGroup::create_session(
-            startup_directory.filter(|path| path.is_dir()),
+            startup_directory.clone().filter(|path| path.is_dir()),
             HashMap::new(),
             uuid.as_bytes(),
             IsSharedSessionCreator::No,
@@ -6646,6 +6673,7 @@ impl PaneGroup {
             self.model_event_sender.clone(),
             ctx,
         );
+        let mut previous_pane_id = PaneId::from(pane_data.terminal_pane_id());
         if !self.replace_pane(launcher_pane_id, pane_data, false, ctx) {
             return;
         }
@@ -6653,6 +6681,115 @@ impl PaneGroup {
             view.update(ctx, |terminal, ctx| {
                 terminal.execute_command_or_set_pending(&command, ctx);
             });
+        }
+        for companion in companions {
+            let (pane_data, view) = self.create_terminal_pane_data(
+                startup_directory.clone().filter(|path| path.is_dir()),
+                HashMap::new(),
+                IsSharedSessionCreator::No,
+                None,
+                None,
+                ctx,
+            );
+            let pane_id = PaneId::from(pane_data.terminal_pane_id());
+            if self
+                .add_pane(
+                    Direction::Right,
+                    Some(previous_pane_id),
+                    Box::new(pane_data),
+                    false,
+                    ctx,
+                )
+                .is_none()
+            {
+                break;
+            }
+            view.update(ctx, |terminal, ctx| {
+                terminal.execute_command_or_set_pending(&companion, ctx);
+            });
+            previous_pane_id = pane_id;
+        }
+    }
+
+    /// Opens a terminal in `startup_directory` beside the panes of this tab, running `command` when
+    /// there is one.
+    pub(crate) fn open_terminal_beside(
+        &mut self,
+        startup_directory: Option<PathBuf>,
+        command: Option<String>,
+        placement: BesidePlacement,
+        ctx: &mut ViewContext<Self>,
+    ) -> Option<ViewHandle<TerminalView>> {
+        let (pane_data, view) = self.create_terminal_pane_data(
+            startup_directory.filter(|path| path.is_dir()),
+            HashMap::new(),
+            IsSharedSessionCreator::No,
+            None,
+            None,
+            ctx,
+        );
+        self.add_pane_beside(Box::new(pane_data), placement, ctx)?;
+        if let Some(command) = command {
+            view.update(ctx, |terminal, ctx| {
+                terminal.execute_command_or_set_pending(&command, ctx);
+            });
+        }
+        Some(view)
+    }
+
+    /// Opens a "New session" page beside the panes of this tab.
+    pub(crate) fn open_agent_launcher_beside(
+        &mut self,
+        snapshot: AgentLauncherPaneSnapshot,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        let pane = AgentLauncherPane::new(snapshot.cwd, snapshot.is_powershell, ctx);
+        self.add_pane_beside(Box::new(pane), BesidePlacement::Column, ctx);
+    }
+
+    /// Shows the page at `url` in this tab without taking the keyboard: reloads the pane that
+    /// already shows it, or opens one in a column beside the others.
+    pub(crate) fn show_web_page(&mut self, url: String, ctx: &mut ViewContext<Self>) {
+        let existing = self.pane_ids().find_map(|pane_id| {
+            self.downcast_pane_by_id::<WebPane>(pane_id)
+                .filter(|pane| pane.url(ctx) == url)
+        });
+        if let Some(pane) = existing {
+            pane.reload(ctx);
+            return;
+        }
+        let pane = Box::new(WebPane::new(url, ctx));
+        if self.num_splits_at_root(SplitDirection::Horizontal) < MAX_BESIDE_COLUMNS {
+            self.add_pane(Direction::Right, None, pane, false, ctx);
+        } else {
+            let focused_pane_id = self.focused_pane_id(ctx);
+            self.add_pane(Direction::Down, Some(focused_pane_id), pane, false, ctx);
+        }
+    }
+
+    fn add_pane_beside(
+        &mut self,
+        pane: Box<dyn AnyPaneContent>,
+        placement: BesidePlacement,
+        ctx: &mut ViewContext<Self>,
+    ) -> Option<PaneId> {
+        let focused_pane_id = self.focused_pane_id(ctx);
+        match placement {
+            BesidePlacement::Column
+                if self.num_splits_at_root(SplitDirection::Horizontal) < MAX_BESIDE_COLUMNS =>
+            {
+                self.add_pane(Direction::Right, None, pane, true, ctx)
+            }
+            BesidePlacement::Column => {
+                self.add_pane(Direction::Down, Some(focused_pane_id), pane, true, ctx)
+            }
+            BesidePlacement::BelowFocused { flex } => {
+                let pane_id =
+                    self.add_pane(Direction::Down, Some(focused_pane_id), pane, false, ctx)?;
+                self.panes.set_pane_flex(pane_id, flex);
+                ctx.notify();
+                Some(pane_id)
+            }
         }
     }
 

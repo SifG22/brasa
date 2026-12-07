@@ -989,6 +989,11 @@ fn handle_terminal_view_event(
                 {
                     return;
                 }
+                // The shells end with the session before Brasa does, and their tabs have to come
+                // back with it.
+                if crate::platform::is_session_ending() {
+                    return;
+                }
 
                 group.close_pane(pane_id, ctx);
             }

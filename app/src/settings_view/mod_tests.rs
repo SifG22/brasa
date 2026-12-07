@@ -1110,8 +1110,8 @@ fn category_with_trailing_element_shows_everything_on_empty_query() {
     });
 }
 
-/// Renders a `categorized_page_with_trailing` page, whose category has no subtitle (a
-/// `render_sub_header` header, not `render_sub_header_with_description`).
+/// Renders a `categorized_page_with_trailing` page, whose category has no subtitle, so its card
+/// heading shows the title alone.
 struct CategoryHeaderTrailingElementTestView;
 
 impl Entity for CategoryHeaderTrailingElementTestView {

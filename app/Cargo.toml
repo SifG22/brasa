@@ -5,7 +5,7 @@ description = "A fast, modern terminal with Claude built in"
 edition = "2024"
 autobins = false
 name = "brasa"
-version = "0.3.0"
+version = "0.4.0"
 publish.workspace = true
 license.workspace = true
 
@@ -395,6 +395,7 @@ zbus.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 bytemuck.workspace = true
+wry = { version = "0.58", default-features = false }
 windows = { workspace = true, features = [
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
@@ -410,6 +411,7 @@ windows = { workspace = true, features = [
     "Win32_System_Threading",
     "Win32_System_LibraryLoader",
     "Win32_System_WindowsProgramming",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
 windows-registry = { workspace = true }

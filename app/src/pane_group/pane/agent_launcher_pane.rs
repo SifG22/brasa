@@ -66,13 +66,17 @@ impl PaneContent for AgentLauncherPane {
                 AgentLauncherViewEvent::Pane(pane_event) => {
                     pane_group.handle_pane_event(pane_id, pane_event, ctx)
                 }
-                AgentLauncherViewEvent::Start { cwd, command } => pane_group
-                    .replace_agent_launcher_with_terminal(
-                        pane_id,
-                        cwd.clone(),
-                        command.clone(),
-                        ctx,
-                    ),
+                AgentLauncherViewEvent::Start {
+                    cwd,
+                    command,
+                    companions,
+                } => pane_group.replace_agent_launcher_with_terminal(
+                    pane_id,
+                    cwd.clone(),
+                    command.clone(),
+                    companions.clone(),
+                    ctx,
+                ),
             },
         );
         ctx.subscribe_to_view(&self.view, move |group, _, event, ctx| {

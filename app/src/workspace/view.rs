@@ -167,6 +167,7 @@ use super::util::{
     WorkspaceMouseStates, WorkspaceState, team_switcher_menu_items,
 };
 use super::{ActiveSession, TabBarDropTargetData, TabBarLocation, WorkspaceRegistry, util};
+use crate::agent_launcher::AgentLauncherModel;
 use crate::agent_usage::{AgentUsageModel, AgentUsagePaneManager};
 use crate::ai::active_agent_views_model::ActiveAgentViewsModel;
 #[cfg(all(feature = "local_fs", not(target_family = "wasm")))]
@@ -277,6 +278,10 @@ use crate::code_review::telemetry_event::CodeReviewPaneEntrypoint;
 use crate::coding_panel_enablement_state::CodingPanelEnablementState;
 use crate::context_chips::ChipRuntimeCapabilities;
 use crate::default_terminal::DefaultTerminal;
+use crate::dev_preview::{
+    DevPreviewEvent, DevPreviewModel, DevProject, DevServerStatus, embedded, free_port, open_page,
+    shell_program,
+};
 use crate::drive::export::ExportManager;
 use crate::drive::import::modal::{ImportModal, ImportModalEvent};
 use crate::drive::items::BrasaDriveItemId;
@@ -306,6 +311,7 @@ use crate::notebooks::CloudNotebook;
 use crate::notebooks::manager::{NotebookManager, NotebookSource};
 use crate::notification::NotificationContext;
 use crate::palette::PaletteMode;
+use crate::pane_group::BesidePlacement;
 #[cfg(feature = "local_fs")]
 use crate::pane_group::FilePane;
 use crate::pane_group::pane::ActionOrigin;
@@ -503,6 +509,7 @@ use crate::workflows::{
     AIWorkflowOrigin, CloudWorkflow, WorkflowSelectionSource, WorkflowSource, WorkflowType,
     WorkflowViewMode,
 };
+use crate::workspace::action::BesideChoice;
 use crate::workspace::action::CommandSearchOptions;
 use crate::workspace::bonus_grant_notification_model::BonusGrantNotificationEvent;
 #[cfg(target_os = "macos")]
@@ -570,6 +577,11 @@ use crate::{
 pub const WORKSPACE_PADDING: f32 = 0.0;
 #[cfg(not(target_family = "wasm"))]
 pub const WORKSPACE_PADDING: f32 = 1.0;
+
+const AGENTS_BESIDE_BUTTON_POSITION_ID: &str = "workspace:agents_beside_button";
+const AGENTS_BESIDE_MENU_WIDTH: f32 = 240.;
+/// The height of a dev server's pane next to the pane it opens below, whose flex is one.
+const DEV_SERVER_PANE_FLEX: f32 = 0.5;
 
 /// The minimum font size at which terminal text will be rendered.
 const MIN_FONT_SIZE: f32 = 5.0;
@@ -1147,6 +1159,8 @@ pub struct Workspace {
     header_toolbar_editor_modal: ViewHandle<HeaderToolbarEditorModal>,
     header_toolbar_context_menu: ViewHandle<Menu<WorkspaceAction>>,
     show_header_toolbar_context_menu: Option<Vector2F>,
+    agents_beside_menu: ViewHandle<Menu<WorkspaceAction>>,
+    show_agents_beside_menu: bool,
     /// Dropdown menu for the title-bar team-switcher pill.
     team_switcher_menu: ViewHandle<Menu<WorkspaceAction>>,
     show_team_switcher_menu: bool,
@@ -3232,6 +3246,15 @@ impl Workspace {
         if ctx.has_singleton_model::<AgentUsageModel>() {
             ctx.subscribe_to_model(&AgentUsageModel::handle(ctx), |_, _, _, ctx| ctx.notify());
         }
+        if ctx.has_singleton_model::<DevPreviewModel>() {
+            ctx.subscribe_to_model(&DevPreviewModel::handle(ctx), |me, _, event, ctx| {
+                match event {
+                    DevPreviewEvent::Updated => {}
+                    DevPreviewEvent::PageReady(root) => me.show_dev_page(root, ctx),
+                }
+                ctx.notify();
+            });
+        }
         ctx.subscribe_to_model(&CLIAgentSessionsModel::handle(ctx), |me, _, event, ctx| {
             me.handle_cli_agent_sessions_event(event, ctx);
         });
@@ -3548,6 +3571,8 @@ impl Workspace {
             header_toolbar_editor_modal: Self::build_header_toolbar_editor_modal(ctx),
             header_toolbar_context_menu: Self::build_header_toolbar_context_menu(ctx),
             show_header_toolbar_context_menu: None,
+            agents_beside_menu: Self::build_agents_beside_menu(ctx),
+            show_agents_beside_menu: false,
             team_switcher_menu: Self::build_team_switcher_menu(ctx),
             show_team_switcher_menu: false,
             is_user_menu_open: false,
@@ -3559,7 +3584,9 @@ impl Workspace {
             ai_fact_view,
             left_panel_open: false,
             vertical_tabs_panel_open: false,
-            vertical_tabs_panel: Default::default(),
+            vertical_tabs_panel: VerticalTabsPanelState::new(
+                *TabSettings::as_ref(ctx).vertical_tabs_panel_width,
+            ),
             left_panel_view,
             left_panel_views,
             right_panel_view,
@@ -3929,6 +3956,8 @@ impl Workspace {
             | TabSettingsChangedEvent::VerticalTabsShowPrLink { .. }
             | TabSettingsChangedEvent::VerticalTabsShowAgentUsage { .. }
             | TabSettingsChangedEvent::VerticalTabsUsageAgent { .. }
+            | TabSettingsChangedEvent::HeaderToolbarGotAddedItems { .. }
+            | TabSettingsChangedEvent::VerticalTabsPanelWidth { .. }
             | TabSettingsChangedEvent::VerticalTabsShowDiffStats { .. }
             | TabSettingsChangedEvent::HideTitleBarSearchBarInVerticalTabs { .. }
             | TabSettingsChangedEvent::ShowTabsInTitleBar { .. } => {
@@ -6308,6 +6337,22 @@ impl Workspace {
         self.right_panel_view.update(ctx, |view, ctx| {
             view.set_panel_position(code_review_position, ctx);
         });
+    }
+
+    fn build_agents_beside_menu(ctx: &mut ViewContext<Self>) -> ViewHandle<Menu<WorkspaceAction>> {
+        let menu = ctx.add_typed_action_view(|_| {
+            Menu::new()
+                .with_width(AGENTS_BESIDE_MENU_WIDTH)
+                .with_drop_shadow()
+                .prevent_interaction_with_other_elements()
+        });
+        ctx.subscribe_to_view(&menu, |me, _, event, ctx| {
+            if let MenuEvent::Close { .. } = event {
+                me.show_agents_beside_menu = false;
+                ctx.notify();
+            }
+        });
+        menu
     }
 
     fn build_header_toolbar_context_menu(
@@ -12871,6 +12916,261 @@ impl Workspace {
         self.add_tab_with_pane_layout(panes_layout, Arc::new(HashMap::new()), None, ctx);
     }
 
+    /// The local folder the next pane of the active tab starts in, and whether its shell is
+    /// PowerShell: the folder of a focused "New session" page, otherwise the active session's.
+    fn active_tab_folder(&mut self, ctx: &mut ViewContext<Self>) -> (Option<PathBuf>, bool) {
+        let focused_launcher = self.active_tab_pane_group().read(ctx, |pane_group, ctx| {
+            pane_group.focused_agent_launcher(ctx)
+        });
+        if let Some(snapshot) = focused_launcher {
+            return (snapshot.cwd, snapshot.is_powershell);
+        }
+        let source = self.active_session_view(ctx);
+        let cwd = source
+            .as_ref()
+            .and_then(|view| view.as_ref(ctx).canonical_session_pwd_if_local(ctx))
+            .map(|cwd| cwd.as_path().to_path_buf());
+        let is_powershell = source
+            .as_ref()
+            .and_then(|view| view.as_ref(ctx).active_session_shell_type(ctx))
+            .map_or(cfg!(windows), |shell| shell == ShellType::PowerShell);
+        (cwd, is_powershell)
+    }
+
+    fn show_ephemeral_toast(&mut self, message: String, ctx: &mut ViewContext<Self>) {
+        self.toast_stack.update(ctx, |toast_stack, ctx| {
+            toast_stack.add_ephemeral_toast(DismissibleToast::default(message), ctx);
+        });
+    }
+
+    fn toggle_agents_beside_menu(&mut self, ctx: &mut ViewContext<Self>) {
+        if self.show_agents_beside_menu {
+            self.show_agents_beside_menu = false;
+            ctx.notify();
+            return;
+        }
+        AgentLauncherModel::handle(ctx).update(ctx, |model, ctx| model.refresh_if_stale(ctx));
+        let mut items = vec![MenuItem::Header {
+            fields: MenuItemFields::new("Open beside, in this tab")
+                .with_font_size_override(12.)
+                .with_no_interaction_on_hover(),
+            clickable: false,
+            right_side_fields: None,
+        }];
+        for agent in AgentLauncherModel::as_ref(ctx).agents() {
+            let mut fields = MenuItemFields::new(agent.display_name())
+                .with_on_select_action(WorkspaceAction::OpenBeside(BesideChoice::Agent(agent)));
+            if let Some(logo) = agent.cli_agent().icon() {
+                fields = fields.with_icon(logo);
+            }
+            items.push(fields.into_item());
+        }
+        items.push(MenuItem::Separator);
+        items.push(
+            MenuItemFields::new("Terminal")
+                .with_icon(icons::Icon::Terminal)
+                .with_on_select_action(WorkspaceAction::OpenBeside(BesideChoice::Terminal))
+                .into_item(),
+        );
+        items.push(
+            MenuItemFields::new("New session…")
+                .with_icon(icons::Icon::NewConversation)
+                .with_on_select_action(WorkspaceAction::OpenBeside(BesideChoice::NewSession))
+                .into_item(),
+        );
+        self.agents_beside_menu
+            .update(ctx, |menu, ctx| menu.set_items(items, ctx));
+        self.show_agents_beside_menu = true;
+        ctx.focus(&self.agents_beside_menu);
+        ctx.notify();
+    }
+
+    /// Opens `choice` in a new column of the active tab, in the folder of the active session.
+    fn open_beside(&mut self, choice: BesideChoice, ctx: &mut ViewContext<Self>) {
+        self.show_agents_beside_menu = false;
+        let (cwd, is_powershell) = self.active_tab_folder(ctx);
+        let pane_group = self.active_tab_pane_group().clone();
+        match choice {
+            BesideChoice::NewSession => {
+                let snapshot = AgentLauncherPaneSnapshot { cwd, is_powershell };
+                pane_group.update(ctx, |pane_group, ctx| {
+                    pane_group.open_agent_launcher_beside(snapshot, ctx);
+                });
+            }
+            BesideChoice::Terminal => {
+                pane_group.update(ctx, |pane_group, ctx| {
+                    pane_group.open_terminal_beside(cwd, None, BesidePlacement::Column, ctx);
+                });
+            }
+            BesideChoice::Agent(agent) => {
+                let options = AgentLauncherModel::as_ref(ctx).options(agent);
+                let command = agent.command("", &options, is_powershell);
+                pane_group.update(ctx, |pane_group, ctx| {
+                    pane_group.open_terminal_beside(
+                        cwd,
+                        Some(command),
+                        BesidePlacement::Column,
+                        ctx,
+                    );
+                });
+            }
+        }
+        ctx.notify();
+    }
+
+    /// Starts the dev server of the web project the active session is in, below it, and opens its
+    /// page in a window of its own once it answers. When that server already runs, opens its page
+    /// again; when it stopped, starts it again in its terminal.
+    /// Shows the page of the server at `root` beside its terminal, if this window started it.
+    fn show_dev_page(&mut self, root: &Path, ctx: &mut ViewContext<Self>) {
+        let Some((window_id, url, terminal)) =
+            DevPreviewModel::as_ref(ctx).server_at(root).map(|server| {
+                (
+                    server.window_id,
+                    server.page_url(),
+                    server.terminal().clone(),
+                )
+            })
+        else {
+            return;
+        };
+        if window_id != self.window_id {
+            return;
+        }
+        let pane_group = terminal
+            .upgrade(ctx)
+            .and_then(|terminal| {
+                self.tabs
+                    .iter()
+                    .map(|tab| &tab.pane_group)
+                    .find(|pane_group| {
+                        pane_group
+                            .as_ref(ctx)
+                            .contains_terminal_view(terminal.id(), ctx)
+                    })
+                    .cloned()
+            })
+            .unwrap_or_else(|| self.active_tab_pane_group().clone());
+        pane_group.update(ctx, |pane_group, ctx| pane_group.show_web_page(url, ctx));
+    }
+
+    fn open_dev_preview(&mut self, ctx: &mut ViewContext<Self>) {
+        let (cwd, is_powershell) = self.active_tab_folder(ctx);
+        let Some(cwd) = cwd else {
+            self.show_ephemeral_toast(
+                "Preview needs a session in a folder of this computer".to_string(),
+                ctx,
+            );
+            return;
+        };
+        let existing = DevPreviewModel::as_ref(ctx).server_for(&cwd).map(|server| {
+            (
+                server.status,
+                server.page_url(),
+                server.project.framework.display_name(),
+                server.project.root.clone(),
+            )
+        });
+        match existing {
+            Some((DevServerStatus::Running, url, _, _)) => {
+                if embedded::is_supported() {
+                    self.active_tab_pane_group()
+                        .update(ctx, |pane_group, ctx| pane_group.show_web_page(url, ctx));
+                } else {
+                    open_page(&url, ctx);
+                }
+                return;
+            }
+            Some((DevServerStatus::Starting, _, name, _)) => {
+                self.show_ephemeral_toast(
+                    format!("{name} is still starting: its page opens when it answers"),
+                    ctx,
+                );
+                return;
+            }
+            Some((DevServerStatus::Stopped, _, name, root)) => {
+                let restarted = DevPreviewModel::handle(ctx)
+                    .update(ctx, |model, ctx| model.restart(&root, ctx));
+                if let Some((terminal, command)) = restarted {
+                    terminal.update(ctx, |terminal, ctx| {
+                        terminal.execute_command_or_set_pending(&command, ctx);
+                    });
+                    self.show_ephemeral_toast(format!("Starting {name} again…"), ctx);
+                    return;
+                }
+            }
+            None => {}
+        }
+        let taken = DevPreviewModel::as_ref(ctx).ports();
+        #[cfg(not(target_family = "wasm"))]
+        ctx.spawn(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let project = DevProject::find(&cwd)?;
+                    let port = free_port(project.framework.default_port(), &taken);
+                    let command = project.command(port, is_powershell, |program| {
+                        shell_program(program, is_powershell)
+                    });
+                    Some((project, port, command))
+                })
+                .await
+                .ok()
+                .flatten()
+            },
+            |me, found, ctx| me.start_dev_server(found, ctx),
+        );
+        #[cfg(target_family = "wasm")]
+        let _ = (cwd, taken, is_powershell);
+    }
+
+    fn start_dev_server(
+        &mut self,
+        found: Option<(DevProject, u16, String)>,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        let Some((project, port, command)) = found else {
+            self.show_ephemeral_toast(
+                "No web project here: Preview looks for a package.json with a dev script"
+                    .to_string(),
+                ctx,
+            );
+            return;
+        };
+        let pane_group = self.active_tab_pane_group().clone();
+        let root = project.root.clone();
+        let terminal_command = command.clone();
+        let Some(terminal) = pane_group.update(ctx, |pane_group, ctx| {
+            pane_group.open_terminal_beside(
+                Some(root),
+                Some(terminal_command),
+                BesidePlacement::BelowFocused {
+                    flex: DEV_SERVER_PANE_FLEX,
+                },
+                ctx,
+            )
+        }) else {
+            return;
+        };
+        let name = project.framework.display_name();
+        let opens_at = if embedded::is_supported() {
+            "beside it"
+        } else {
+            "in a window"
+        };
+        let message = if project.needs_install {
+            format!(
+                "Installing the packages and starting {name}: its page opens {opens_at} when it                  answers"
+            )
+        } else {
+            format!("Starting {name}: its page opens {opens_at} when it answers")
+        };
+        let window_id = ctx.window_id();
+        DevPreviewModel::handle(ctx).update(ctx, |model, ctx| {
+            model.add(project, port, command, &terminal, window_id, ctx);
+        });
+        self.show_ephemeral_toast(message, ctx);
+    }
+
     /// Opens the active session's folder in Brasa Code. When Brasa Code is not installed, opens
     /// its download page instead.
     fn open_in_brasa_code(&mut self, ctx: &mut ViewContext<Self>) {
@@ -12879,7 +13179,7 @@ impl Workspace {
             .and_then(|view| view.as_ref(ctx).canonical_session_pwd_if_local(ctx));
         #[cfg(all(windows, feature = "local_fs"))]
         if let Some(program) = Editor::BrasaCode.executable_path() {
-            let mut command = std::process::Command::new(program);
+            let mut command = command::blocking::Command::new(program);
             if let Some(cwd) = &cwd {
                 command.arg(cwd.as_path());
             }
@@ -20979,6 +21279,70 @@ impl Workspace {
         .finish()
     }
 
+    fn render_agents_beside_button(&self, appearance: &Appearance) -> Box<dyn Element> {
+        SavePosition::new(
+            Align::new(
+                self.render_tab_bar_icon_button(
+                    appearance,
+                    icons::Icon::AgentsBeside,
+                    &self.mouse_states.agents_beside_button,
+                    WorkspaceAction::ToggleAgentsBesideMenu,
+                    "Open an agent beside, in this tab".to_string(),
+                    None,
+                    self.show_agents_beside_menu,
+                    false,
+                )
+                .finish(),
+            )
+            .finish(),
+            AGENTS_BESIDE_BUTTON_POSITION_ID,
+        )
+        .finish()
+    }
+
+    fn render_dev_preview_button(
+        &self,
+        appearance: &Appearance,
+        ctx: &AppContext,
+    ) -> Box<dyn Element> {
+        let server = ctx
+            .has_singleton_model::<DevPreviewModel>()
+            .then(|| DevPreviewModel::as_ref(ctx).latest_in_window(self.window_id))
+            .flatten();
+        let (label, is_live) = match server {
+            Some(server) => {
+                let name = server.project.framework.display_name();
+                match server.status {
+                    DevServerStatus::Starting => (format!("Starting {name}…"), true),
+                    DevServerStatus::Running => {
+                        (format!("Preview {name}: {}", server.page_url()), true)
+                    }
+                    DevServerStatus::Stopped => {
+                        (format!("{name} stopped: click to start it again"), false)
+                    }
+                }
+            }
+            None => (
+                "Preview: run the dev server and open the page in a window".to_string(),
+                false,
+            ),
+        };
+        Align::new(
+            self.render_tab_bar_icon_button(
+                appearance,
+                icons::Icon::Preview,
+                &self.mouse_states.dev_preview_button,
+                WorkspaceAction::OpenDevPreview,
+                label,
+                keybinding_name_to_display_string("workspace:open_dev_preview", ctx),
+                is_live,
+                false,
+            )
+            .finish(),
+        )
+        .finish()
+    }
+
     fn render_agent_usage_button(
         &self,
         appearance: &Appearance,
@@ -21845,6 +22209,8 @@ impl Workspace {
                 self.render_agent_management_view_button(appearance, ctx)
             }
             HeaderToolbarItemKind::ClaudeCode => self.render_claude_code_button(appearance, ctx),
+            HeaderToolbarItemKind::AgentsBeside => self.render_agents_beside_button(appearance),
+            HeaderToolbarItemKind::DevPreview => self.render_dev_preview_button(appearance, ctx),
             HeaderToolbarItemKind::BrasaCode => self.render_brasa_code_button(appearance, ctx),
             HeaderToolbarItemKind::AgentUsage => self.render_agent_usage_button(appearance, ctx),
             HeaderToolbarItemKind::CodeReview => self.render_right_panel_button(appearance, ctx),
@@ -23496,6 +23862,8 @@ impl Workspace {
             }
             HeaderToolbarItemKind::AgentManagement
             | HeaderToolbarItemKind::ClaudeCode
+            | HeaderToolbarItemKind::AgentsBeside
+            | HeaderToolbarItemKind::DevPreview
             | HeaderToolbarItemKind::BrasaCode
             | HeaderToolbarItemKind::AgentUsage
             | HeaderToolbarItemKind::NotificationsMailbox => None,
@@ -24746,6 +25114,9 @@ impl TypedActionView for Workspace {
             OpenAgentLauncher => self.open_agent_launcher(ctx),
             OpenInBrasaCode => self.open_in_brasa_code(ctx),
             OpenAgentUsage => self.open_agent_usage(ctx),
+            OpenDevPreview => self.open_dev_preview(ctx),
+            ToggleAgentsBesideMenu => self.toggle_agents_beside_menu(ctx),
+            OpenBeside(choice) => self.open_beside(*choice, ctx),
             ToggleClaudePlanLimits => {
                 let settings = AISettings::handle(ctx);
                 let enabled = !*settings.as_ref(ctx).agent_usage_claude_limits.value();
@@ -25460,6 +25831,14 @@ impl TypedActionView for Workspace {
                     report_if_error!(settings.show_tabs_in_title_bar.set_value(shown, ctx));
                 });
                 ctx.notify();
+            }
+            RememberVerticalTabsPanelWidth => {
+                let width = self.vertical_tabs_panel.width();
+                TabSettings::handle(ctx).update(ctx, |settings, ctx| {
+                    if *settings.vertical_tabs_panel_width.value() != width {
+                        report_if_error!(settings.vertical_tabs_panel_width.set_value(width, ctx));
+                    }
+                });
             }
             ToggleVerticalTabsShowAgentUsage => {
                 TabSettings::handle(ctx).update(ctx, |settings, ctx| {
@@ -27522,6 +27901,19 @@ impl View for Workspace {
                 OffsetPositioning::offset_from_save_position_element(
                     TAB_BAR_POSITION_ID,
                     vec2f(0., 0.),
+                    PositionedElementOffsetBounds::WindowBySize,
+                    PositionedElementAnchor::BottomRight,
+                    ChildAnchor::TopRight,
+                ),
+            );
+        }
+
+        if self.show_agents_beside_menu {
+            stack.add_positioned_overlay_child(
+                ChildView::new(&self.agents_beside_menu).finish(),
+                OffsetPositioning::offset_from_save_position_element(
+                    AGENTS_BESIDE_BUTTON_POSITION_ID,
+                    vec2f(0., 4.),
                     PositionedElementOffsetBounds::WindowBySize,
                     PositionedElementAnchor::BottomRight,
                     ChildAnchor::TopRight,

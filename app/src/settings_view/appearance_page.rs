@@ -34,12 +34,13 @@ use brasaui::{
 };
 use enum_iterator::all;
 
+use super::background_designs::BackgroundDesignsView;
 use super::directory_color_add_picker::{DirectoryColorAddPicker, DirectoryColorAddPickerEvent};
 use super::settings_page::{
-    AdditionalInfo, CONTENT_FONT_SIZE, Category, HEADER_PADDING, LocalOnlyIconState, MatchData,
-    PageType, SettingsPageEvent, SettingsPageMeta, SettingsPageViewHandle, SettingsWidget,
-    ToggleState, build_reset_button, render_body_item, render_body_item_label,
-    render_dropdown_item,
+    AdditionalInfo, CONTENT_FONT_SIZE, Category, CategoryHeader, HEADER_PADDING,
+    LocalOnlyIconState, MatchData, PageType, SettingsPageEvent, SettingsPageMeta,
+    SettingsPageViewHandle, SettingsWidget, ToggleState, build_reset_button, render_body_item,
+    render_body_item_label, render_dropdown_item,
 };
 use super::{SettingsAction, SettingsSection, ToggleSettingActionPair, flags};
 use crate::appearance::{Appearance, AppearanceEvent};
@@ -553,6 +554,7 @@ pub struct AppearanceSettingsPageView {
     color_picker_dot_states: Vec<Vec<MouseStateHandle>>,
     directory_tab_color_delete_buttons: Vec<ViewHandle<ActionButton>>,
     header_toolbar_inline_editor: ViewHandle<HeaderToolbarInlineEditor>,
+    background_designs: ViewHandle<BackgroundDesignsView>,
 
     /// The context chip renderers based on the most recently
     /// selected Brasa prompt configuration.
@@ -1306,6 +1308,7 @@ impl AppearanceSettingsPageView {
         input_type_radio_state.set_selected_idx(input_type as usize);
         let header_toolbar_inline_editor =
             ctx.add_typed_action_view(HeaderToolbarInlineEditor::new);
+        let background_designs = ctx.add_typed_action_view(BackgroundDesignsView::new);
 
         AppearanceSettingsPageView {
             page: Self::build_page(ctx),
@@ -1346,6 +1349,7 @@ impl AppearanceSettingsPageView {
                 .collect(),
             directory_tab_color_delete_buttons: build_directory_delete_buttons(ctx),
             header_toolbar_inline_editor,
+            background_designs,
             alt_screen_padding_editor,
             context_chips,
             ps1_grid_info: None,
@@ -1353,13 +1357,14 @@ impl AppearanceSettingsPageView {
     }
 
     fn build_page(ctx: &mut ViewContext<Self>) -> PageType<Self> {
-        let mut categories = vec![Category::new(
-            "Themes",
-            vec![
-                Box::new(CreateCustomThemeWidget::default()),
-                Box::new(ThemeSelectWidget::default()),
-            ],
-        )];
+        let mut categories = vec![
+            Category::new("Themes", vec![Box::new(ThemeSelectWidget::default())]),
+            Category::with_header(
+                CategoryHeader::new("Background")
+                    .with_subtitle("Your own images behind Brasa, saved as designs."),
+                vec![Box::new(BackgroundDesignsWidget)],
+            ),
+        ];
 
         if AppIconSettings::as_ref(ctx).is_supported_on_current_platform() {
             categories.push(Category::new(
@@ -2808,40 +2813,22 @@ fn render_group(
     .finish()
 }
 
-#[derive(Default)]
-struct CreateCustomThemeWidget {
-    mouse_state: MouseStateHandle,
-}
+struct BackgroundDesignsWidget;
 
-impl SettingsWidget for CreateCustomThemeWidget {
+impl SettingsWidget for BackgroundDesignsWidget {
     type View = AppearanceSettingsPageView;
 
     fn search_terms(&self) -> &str {
-        "create theme create custom theme"
+        "background image wallpaper picture photo crop design designs"
     }
 
     fn render(
         &self,
-        _view: &Self::View,
-        appearance: &Appearance,
+        view: &Self::View,
+        _appearance: &Appearance,
         _app: &AppContext,
     ) -> Box<dyn Element> {
-        Align::new(
-            appearance
-                .ui_builder()
-                .link(
-                    "Create your own custom theme".to_string(),
-                    Some("https://github.com/SifG22/brasa".to_string()),
-                    None,
-                    self.mouse_state.clone(),
-                )
-                .soft_wrap(false)
-                .build()
-                .with_margin_bottom(10.)
-                .finish(),
-        )
-        .left()
-        .finish()
+        ChildView::new(&view.background_designs).finish()
     }
 }
 

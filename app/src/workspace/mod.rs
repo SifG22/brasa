@@ -27,8 +27,9 @@ pub mod util;
 pub mod view;
 
 pub use action::{
-    AutoCloudHandoffTrigger, CommandSearchOptions, InitContent, RestoreConversationLayout,
-    TabContextMenuAnchor, VerticalTabsPaneContextMenuTarget, WorkspaceAction,
+    AutoCloudHandoffTrigger, BesideChoice, CommandSearchOptions, InitContent,
+    RestoreConversationLayout, TabContextMenuAnchor, VerticalTabsPaneContextMenuTarget,
+    WorkspaceAction,
 };
 pub use active_session::ActiveSession;
 use brasa_core::context_flag::ContextFlag;
@@ -46,6 +47,7 @@ pub use view::{
     TAB_BAR_HEIGHT, TOTAL_TAB_BAR_HEIGHT, WORKSPACE_PADDING, Workspace,
 };
 
+use crate::agent_launcher::LaunchAgent;
 use crate::ai::blocklist::NEW_AGENT_PANE_LABEL;
 use crate::channel::{Channel, ChannelState};
 use crate::features::FeatureFlag;
@@ -760,6 +762,55 @@ pub fn init(app: &mut AppContext) {
             WorkspaceAction::OpenAgentUsage,
         )
         .with_context_predicate(id!("Workspace") & !id!("Workspace_PaneDragging")),
+        EditableBinding::new(
+            "workspace:open_dev_preview",
+            BindingDescription::new("Preview: Run the dev server and open the page in a window"),
+            WorkspaceAction::OpenDevPreview,
+        )
+        .with_context_predicate(id!("Workspace") & !id!("Workspace_PaneDragging"))
+        .with_enabled(|| cfg!(feature = "local_fs")),
+        EditableBinding::new(
+            "workspace:open_new_session_beside",
+            BindingDescription::new("Beside: New session page next to the panes of this tab"),
+            WorkspaceAction::OpenBeside(BesideChoice::NewSession),
+        )
+        .with_context_predicate(id!("Workspace") & !id!("Workspace_PaneDragging"))
+        .with_enabled(|| ContextFlag::CreateNewSession.is_enabled()),
+        EditableBinding::new(
+            "workspace:open_claude_code_beside",
+            BindingDescription::new("Beside: Claude Code next to the panes of this tab"),
+            WorkspaceAction::OpenBeside(BesideChoice::Agent(LaunchAgent::Claude)),
+        )
+        .with_context_predicate(id!("Workspace") & !id!("Workspace_PaneDragging"))
+        .with_enabled(|| ContextFlag::CreateNewSession.is_enabled()),
+        EditableBinding::new(
+            "workspace:open_codex_beside",
+            BindingDescription::new("Beside: Codex next to the panes of this tab"),
+            WorkspaceAction::OpenBeside(BesideChoice::Agent(LaunchAgent::Codex)),
+        )
+        .with_context_predicate(id!("Workspace") & !id!("Workspace_PaneDragging"))
+        .with_enabled(|| ContextFlag::CreateNewSession.is_enabled()),
+        EditableBinding::new(
+            "workspace:open_antigravity_beside",
+            BindingDescription::new("Beside: Antigravity next to the panes of this tab"),
+            WorkspaceAction::OpenBeside(BesideChoice::Agent(LaunchAgent::Antigravity)),
+        )
+        .with_context_predicate(id!("Workspace") & !id!("Workspace_PaneDragging"))
+        .with_enabled(|| ContextFlag::CreateNewSession.is_enabled()),
+        EditableBinding::new(
+            "workspace:open_grok_beside",
+            BindingDescription::new("Beside: Grok Build next to the panes of this tab"),
+            WorkspaceAction::OpenBeside(BesideChoice::Agent(LaunchAgent::Grok)),
+        )
+        .with_context_predicate(id!("Workspace") & !id!("Workspace_PaneDragging"))
+        .with_enabled(|| ContextFlag::CreateNewSession.is_enabled()),
+        EditableBinding::new(
+            "workspace:open_terminal_beside",
+            BindingDescription::new("Beside: Terminal next to the panes of this tab"),
+            WorkspaceAction::OpenBeside(BesideChoice::Terminal),
+        )
+        .with_context_predicate(id!("Workspace") & !id!("Workspace_PaneDragging"))
+        .with_enabled(|| ContextFlag::CreateNewSession.is_enabled()),
         EditableBinding::new(
             "workspace:toggle_title_bar_tabs",
             BindingDescription::new("Tabs: Show or hide the tabs in the title bar"),

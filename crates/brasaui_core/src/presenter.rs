@@ -518,6 +518,14 @@ impl Presenter {
         }
     }
 
+    /// Whether something in the last frame drew over part of the `size` rect at `origin`, by at
+    /// least `min_overlap` in both directions.
+    pub fn is_rect_covered(&self, origin: Point, size: Vector2F, min_overlap: f32) -> bool {
+        self.scene
+            .as_ref()
+            .is_some_and(|scene| scene.is_rect_covered(origin, size, min_overlap))
+    }
+
     pub fn scene(&self) -> Option<&Rc<Scene>> {
         self.scene.as_ref()
     }

@@ -32,6 +32,7 @@ mod crash_recovery;
 mod crash_reporting;
 mod debug_dump;
 mod default_terminal;
+mod dev_preview;
 mod download_method;
 mod drive;
 #[cfg(windows)]
@@ -1923,6 +1924,9 @@ pub(crate) fn initialize_app(
     ctx.add_singleton_model(|_| agent_usage::AgentUsagePaneManager::default());
     ctx.add_singleton_model(agent_usage::AgentUsageModel::new);
     ctx.add_singleton_model(|_| agent_launcher::AgentLauncherModel::default());
+    ctx.add_singleton_model(|_| dev_preview::DevPreviewModel::default());
+    ctx.on_frame_drawn(|ctx, window_id| dev_preview::embedded::after_frame(window_id, ctx));
+    workspace::tab_settings::add_later_header_toolbar_items(ctx);
     ctx.add_singleton_model(|_| pricing::PricingInfoModel::new());
     ctx.add_singleton_model(ai::pricing_promotion::PricingPromotionState::new);
     ctx.add_singleton_model(|ctx| {

@@ -14,7 +14,7 @@ use brasa_core::settings::ToggleableSetting as _;
 use brasa_core::ui::theme::color::internal_colors;
 use brasa_editor::editor::NavigationKey;
 use brasaui::elements::{
-    Align, Border, ChildAnchor, ChildView, Clipped, ClippedScrollStateHandle, ClippedScrollable,
+    Align, ChildAnchor, ChildView, Clipped, ClippedScrollStateHandle, ClippedScrollable,
     ConstrainedBox, Container, CornerRadius, CrossAxisAlignment, DispatchEventResult, Empty,
     EventHandler, Expanded, Fill, Flex, MainAxisSize, OffsetPositioning, ParentAnchor,
     ParentElement, ParentOffsetBounds, Radius, SavePosition, ScrollbarWidth, Shrinkable, Stack,
@@ -37,7 +37,7 @@ use keybindings::KeybindingsView;
 use knowledge_page::{KnowledgePageAction, KnowledgePageEvent, KnowledgePageView};
 use main_page::{MainPageAction, MainSettingsPageEvent, MainSettingsPageView};
 use mcp_servers_page::MCPServersSettingsPageView;
-use nav::{SettingsNavItem, SettingsUmbrella};
+use nav::{SettingsNavItem, SettingsUmbrella, render_nav_heading};
 use pathfinder_geometry::vector::Vector2F;
 use privacy_page::{PrivacyPageView, PrivacyPageViewEvent};
 use referrals_page::{ReferralsPageEvent, ReferralsPageView};
@@ -81,6 +81,7 @@ mod agent_assisted_environment_modal;
 mod agent_profiles_page;
 mod ai_shared;
 mod appearance_page;
+mod background_designs;
 mod billing_and_usage;
 mod billing_and_usage_dispatch;
 mod billing_and_usage_page;
@@ -147,6 +148,10 @@ pub use teams_page::{OpenTeamsSettingsModalArgs, TeamsInviteOption};
 /// is promoted.
 const SIDEBAR_WIDTH_DEFAULT: f32 = 200.;
 
+const SIDEBAR_TITLE_FONT_SIZE: f32 = 18.;
+const CUSTOMIZE_NAV_HEADING: &str = "Customize";
+const BRASA_NAV_HEADING: &str = "Brasa";
+
 /// Wider sidebar used when the settings-file footer is enabled. Sized to
 /// match Figma's settings nav rail (223px alert + 12px horizontal padding
 /// on each side + 1px right border), giving the error-alert footer enough
@@ -165,9 +170,6 @@ fn sidebar_width() -> f32 {
         SIDEBAR_WIDTH_DEFAULT
     }
 }
-
-/// Width of the borders for the header and the sidebar.
-const SECTION_BORDER_WIDTH: f32 = 1.;
 
 const POSITION_ID: &str = "settings_pane";
 
@@ -1093,6 +1095,7 @@ where
                     }]
                 }
             }
+            SettingsNavItem::Heading(_) => vec![],
         })
         .collect()
 }
@@ -1409,22 +1412,27 @@ impl SettingsView {
         // nowhere else, so this list is the only place membership is declared.
         // Brasa only lists pages that work locally, without an account or Brasa's servers.
         let mut nav_items = vec![
+            SettingsNavItem::Heading(CUSTOMIZE_NAV_HEADING),
             SettingsNavItem::Page(SettingsSection::Appearance),
-            SettingsNavItem::Umbrella(SettingsUmbrella::new(
-                "Terminal",
-                vec![SettingsSection::Features, SettingsSection::Keybindings],
-            )),
+            SettingsNavItem::Umbrella(
+                SettingsUmbrella::new(
+                    "Terminal",
+                    vec![SettingsSection::Features, SettingsSection::Keybindings],
+                )
+                .with_icon(icons::Icon::Terminal),
+            ),
             SettingsNavItem::Page(SettingsSection::EditorAndCodeReview),
+            SettingsNavItem::Heading(BRASA_NAV_HEADING),
             SettingsNavItem::Page(SettingsSection::About),
         ];
 
         if FeatureFlag::BrasaControlCli.is_enabled() {
-            let about_index = nav_items
+            let brasa_heading_index = nav_items
                 .iter()
-                .position(|item| matches!(item, SettingsNavItem::Page(SettingsSection::About)))
+                .position(|item| matches!(item, SettingsNavItem::Heading(BRASA_NAV_HEADING)))
                 .unwrap_or(nav_items.len());
             nav_items.insert(
-                about_index,
+                brasa_heading_index,
                 SettingsNavItem::Page(SettingsSection::Scripting),
             );
         }
@@ -1567,7 +1575,7 @@ impl SettingsView {
                                 .iter()
                                 .any(|subpage| self.section_passes_search_filter(*subpage))
                                 .then_some(nav_index),
-                            SettingsNavItem::Page(_) => None,
+                            SettingsNavItem::Page(_) | SettingsNavItem::Heading(_) => None,
                         })
                         .collect();
                     for nav_index in matching_umbrellas {
@@ -1594,6 +1602,7 @@ impl SettingsView {
                             .flat_map(|item| match item {
                                 SettingsNavItem::Page(section) => vec![*section],
                                 SettingsNavItem::Umbrella(umbrella) => umbrella.subpages.clone(),
+                                SettingsNavItem::Heading(_) => vec![],
                             })
                             .find(|section| self.section_passes_search_filter(*section))
                     } else {
@@ -2423,13 +2432,31 @@ impl SettingsView {
             SettingsNavItem::Umbrella(umbrella) if umbrella.label == label => {
                 Some(umbrella.expanded)
             }
-            SettingsNavItem::Umbrella(_) | SettingsNavItem::Page(_) => None,
+            SettingsNavItem::Umbrella(_)
+            | SettingsNavItem::Page(_)
+            | SettingsNavItem::Heading(_) => None,
         })
     }
 
     pub fn search_query(&self, app: &AppContext) -> String {
         self.search_editor.as_ref(app).buffer_text(app)
     }
+}
+
+fn render_sidebar_title(appearance: &Appearance) -> Box<dyn Element> {
+    Container::new(
+        Text::new_inline(
+            "Settings",
+            appearance.ui_font_family(),
+            SIDEBAR_TITLE_FONT_SIZE,
+        )
+        .with_style(Properties::default().weight(Weight::Bold))
+        .with_color(appearance.theme().active_ui_text_color().into_solid())
+        .finish(),
+    )
+    .with_margin_left(20.)
+    .with_margin_bottom(14.)
+    .finish()
 }
 
 impl Entity for SettingsView {
@@ -2459,13 +2486,21 @@ impl View for SettingsView {
 
         let theme = appearance.theme();
 
+        let is_search_active = !self.search_editor.as_ref(app).buffer_text(app).is_empty();
         let mut buttons = Flex::column()
             .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .with_child(render_sidebar_title(appearance))
             .with_child(self.render_search_editor(appearance));
 
-        // Render sidebar using nav_items (pages + umbrellas).
+        // Render sidebar using nav_items (headings + pages + umbrellas).
         for (nav_index, nav_item) in self.nav_items.iter().enumerate() {
             match nav_item {
+                SettingsNavItem::Heading(label) => {
+                    // While searching, the matches show without the groups around them.
+                    if !is_search_active {
+                        buttons.add_child(render_nav_heading(label, appearance));
+                    }
+                }
                 SettingsNavItem::Page(section) => {
                     let section = *section;
                     // Find the page in settings_pages for render/visibility check.
@@ -2599,7 +2634,7 @@ impl View for SettingsView {
                     .with_child(footer)
                     .finish(),
             )
-            .with_border(Border::right(SECTION_BORDER_WIDTH).with_border_fill(theme.outline()))
+            .with_background(internal_colors::fg_overlay_1(theme))
             .finish(),
         )
         .with_width(sidebar_width())

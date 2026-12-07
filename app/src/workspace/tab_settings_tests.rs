@@ -127,3 +127,32 @@ fn header_toolbar_chip_selection_custom_empty_reports_all_absent() {
         assert!(!config.contains_item(&item));
     }
 }
+
+#[test]
+fn custom_toolbar_gets_the_items_added_later_at_the_start_of_its_right_side() {
+    let config = HeaderToolbarChipSelection::Custom {
+        left: vec![HeaderToolbarItemKind::TabsPanel],
+        right: vec![HeaderToolbarItemKind::ClaudeCode],
+    };
+    assert_eq!(
+        config.with_added_items(),
+        Some(HeaderToolbarChipSelection::Custom {
+            left: vec![HeaderToolbarItemKind::TabsPanel],
+            right: vec![
+                HeaderToolbarItemKind::AgentsBeside,
+                HeaderToolbarItemKind::DevPreview,
+                HeaderToolbarItemKind::ClaudeCode,
+            ],
+        })
+    );
+}
+
+#[test]
+fn toolbar_that_has_the_items_added_later_stays_as_it_is() {
+    let config = HeaderToolbarChipSelection::Custom {
+        left: vec![HeaderToolbarItemKind::DevPreview],
+        right: vec![HeaderToolbarItemKind::AgentsBeside],
+    };
+    assert_eq!(config.with_added_items(), None);
+    assert_eq!(HeaderToolbarChipSelection::Default.with_added_items(), None);
+}

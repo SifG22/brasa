@@ -468,6 +468,11 @@ impl PaneData {
         self.len += 1;
     }
 
+    /// Sets how much of its branch the pane `pane_id` takes, relative to its siblings.
+    pub fn set_pane_flex(&mut self, pane_id: PaneId, flex: f32) -> bool {
+        self.root.set_leaf_flex(pane_id, flex)
+    }
+
     pub fn remove(&mut self, content: PaneId) -> bool {
         let successful_remove = self.root.remove(content);
 
@@ -675,6 +680,20 @@ impl PaneNode {
             }
             PaneNode::Branch(branch) => branch.split(old_pane_id, new_pane_id, direction),
         }
+    }
+
+    fn set_leaf_flex(&mut self, pane_id: PaneId, flex: f32) -> bool {
+        let PaneNode::Branch(branch) = self else {
+            return false;
+        };
+        branch.nodes.iter_mut().any(|(node_flex, node)| match node {
+            PaneNode::Leaf(id) if *id == pane_id => {
+                *node_flex = PaneFlex(flex);
+                true
+            }
+            PaneNode::Leaf(_) => false,
+            PaneNode::Branch(_) => node.set_leaf_flex(pane_id, flex),
+        })
     }
 
     /// Number of splits at the node in the given axis. For leaf nodes, this is always one.

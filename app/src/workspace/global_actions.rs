@@ -135,6 +135,12 @@ fn save_app(_: &(), ctx: &mut AppContext) {
         return;
     }
 
+    // The shells ending with the session close their tabs, and saving them would lose the
+    // session the user expects back.
+    if crate::platform::is_session_ending() {
+        return;
+    }
+
     if !*GeneralSettings::as_ref(ctx).restore_session {
         return;
     }

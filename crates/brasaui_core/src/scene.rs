@@ -4,8 +4,8 @@ use ordered_float::OrderedFloat;
 use pathfinder_color::ColorU;
 use pathfinder_geometry::rect::RectF;
 use pathfinder_geometry::vector::Vector2F;
-use rstar::RTree;
 use rstar::primitives::Rectangle;
+use rstar::{AABB, RTree};
 use vec1::{Vec1, vec1};
 
 use crate::elements::{Fill, Point};
@@ -403,6 +403,49 @@ impl Scene {
         let predicate = |l: &Layer| !l.click_through && l.hit_map.locate_at_point(&point).is_some();
 
         match position.z_index() {
+            ZIndex::Normal(index) => self
+                .layers
+                .get((index + 1)..)
+                .into_iter()
+                .flatten()
+                .chain(self.overlay_layers.iter())
+                .any(predicate),
+            ZIndex::Overlay(index) => self
+                .overlay_layers
+                .get((index + 1)..)
+                .into_iter()
+                .flatten()
+                .any(predicate),
+        }
+    }
+
+    /// Whether a layer above the one `origin` is in draws over part of the `size` rect at `origin`.
+    /// Overlaps thinner than `min_overlap` don't count, such as the drag handles of dividers that
+    /// reach a few pixels into the panes beside them.
+    pub fn is_rect_covered(&self, origin: Point, size: Vector2F, min_overlap: f32) -> bool {
+        let rect = RectF::new(origin.xy(), size);
+        let envelope = AABB::from_corners(
+            [rect.min_x().into(), rect.min_y().into()],
+            [rect.max_x().into(), rect.max_y().into()],
+        );
+        let predicate = |l: &Layer| {
+            !l.click_through
+                && l.hit_map
+                    .locate_in_envelope_intersecting(&envelope)
+                    .any(|hit| {
+                        let [min_x, min_y] = hit.lower();
+                        let [max_x, max_y] = hit.upper();
+                        let hit = RectF::from_points(
+                            Vector2F::new(*min_x, *min_y),
+                            Vector2F::new(*max_x, *max_y),
+                        );
+                        hit.intersection(rect).is_some_and(|overlap| {
+                            overlap.width() >= min_overlap && overlap.height() >= min_overlap
+                        })
+                    })
+        };
+
+        match origin.z_index() {
             ZIndex::Normal(index) => self
                 .layers
                 .get((index + 1)..)

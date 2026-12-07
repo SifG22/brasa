@@ -2,8 +2,10 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use brasa_core::ui::theme::AnsiColorIdentifier;
+use brasa_errors::report_if_error;
+use brasaui::{AppContext, SingletonEntity};
 use settings::macros::define_settings_group;
-use settings::{RespectUserSyncSetting, SupportedPlatforms, SyncToCloud};
+use settings::{RespectUserSyncSetting, Setting as _, SupportedPlatforms, SyncToCloud};
 
 #[derive(
     Default,
@@ -281,6 +283,49 @@ impl HeaderToolbarChipSelection {
     pub fn contains_item(&self, item: &super::header_toolbar_item::HeaderToolbarItemKind) -> bool {
         self.left_items().contains(item) || self.right_items().contains(item)
     }
+
+    /// This selection with the items that came after a custom toolbar was arranged at the start of
+    /// its right side, or `None` when it already has them all.
+    pub fn with_added_items(&self) -> Option<Self> {
+        use super::header_toolbar_item::HeaderToolbarItemKind;
+        let Self::Custom { left, right } = self else {
+            return None;
+        };
+        let missing = HeaderToolbarItemKind::added_later()
+            .into_iter()
+            .filter(|item| !left.contains(item) && !right.contains(item))
+            .collect::<Vec<_>>();
+        if missing.is_empty() {
+            return None;
+        }
+        let mut right_with_added = missing;
+        right_with_added.extend(right.iter().cloned());
+        Some(Self::Custom {
+            left: left.clone(),
+            right: right_with_added,
+        })
+    }
+}
+
+/// Gives a toolbar the user arranged the items that came after it, once.
+pub fn add_later_header_toolbar_items(ctx: &mut AppContext) {
+    TabSettings::handle(ctx).update(ctx, |settings, ctx| {
+        if *settings.header_toolbar_got_added_items.value() {
+            return;
+        }
+        if let Some(selection) = settings
+            .header_toolbar_chip_selection
+            .value()
+            .with_added_items()
+        {
+            report_if_error!(
+                settings
+                    .header_toolbar_chip_selection
+                    .set_value(selection, ctx)
+            );
+        }
+        report_if_error!(settings.header_toolbar_got_added_items.set_value(true, ctx));
+    });
 }
 
 settings::macros::implement_setting_for_enum!(
@@ -582,6 +627,16 @@ define_settings_group!(TabSettings, settings: [
         toml_path: "appearance.vertical_tabs.usage_agent",
         description: "The agent whose usage the vertical tabs panel's card shows; unset, the most used one.",
     },
+    vertical_tabs_panel_width: VerticalTabsPanelWidth {
+        type: f32,
+        default: 248.,
+        supported_platforms: SupportedPlatforms::ALL,
+        sync_to_cloud: SyncToCloud::Never,
+        surface: settings::SettingSurfaces::GUI,
+        private: false,
+        toml_path: "appearance.vertical_tabs.panel_width",
+        description: "The width the vertical tabs panel was last dragged to.",
+    },
     vertical_tabs_show_diff_stats: VerticalTabsShowDiffStats {
         type: bool,
         default: true,
@@ -603,6 +658,16 @@ define_settings_group!(TabSettings, settings: [
         description: "Whether to show a details sidecar when hovering over a vertical tab.",
     },
     header_toolbar_chip_selection: HeaderToolbarChipSelection,
+    // Whether a toolbar the user arranged got the items that came after it, which happens once so
+    // that taking them out again sticks.
+    header_toolbar_got_added_items: HeaderToolbarGotAddedItems {
+        type: bool,
+        default: false,
+        supported_platforms: SupportedPlatforms::ALL,
+        sync_to_cloud: SyncToCloud::Never,
+        surface: settings::SettingSurfaces::GUI,
+        private: true,
+    },
     new_tab_placement: NewTabPlacement,
     workspace_decoration_visibility: WorkspaceDecorationVisibility,
     close_button_position: TabCloseButtonPosition,

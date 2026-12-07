@@ -45,6 +45,7 @@ use super::keybindings::KeybindingsView;
 use super::knowledge_page::KnowledgePageView;
 use super::main_page::MainSettingsPageView;
 use super::mcp_servers_page::MCPServersSettingsPageView;
+use super::nav::{render_nav_row, section_icon};
 use super::privacy_page::PrivacyPageView;
 use super::referrals_page::ReferralsPageView;
 use super::scripting_page::ScriptingSettingsPageView;
@@ -73,6 +74,15 @@ const GREY_TEXT_OPACITY: u8 = 60;
 const MIN_PAGE_WIDTH: f32 = 520.;
 const MAX_PAGE_WIDTH: f32 = 800.;
 const INFO_TOOLTIP_MAX_WIDTH: f32 = 320.;
+const CARD_RADIUS: f32 = 12.;
+const CARD_HORIZONTAL_PADDING: f32 = 18.;
+const CARD_TOP_PADDING: f32 = 14.;
+/// Smaller than the top padding because the rows inside end with a margin of their own.
+const CARD_BOTTOM_PADDING: f32 = 4.;
+const CARD_MARGIN_BOTTOM: f32 = 28.;
+const CARD_HEADING_FONT_SIZE: f32 = 15.;
+/// Lines card titles up with the rounded edge of the card under them.
+const CARD_HEADING_INDENT: f32 = 4.;
 
 /// Left margin for top-level sidebar nav items (pages and umbrella labels).
 pub(super) const NAV_ITEM_LEFT_MARGIN: f32 = 12.;
@@ -187,24 +197,15 @@ impl SettingsPage {
         match_data: MatchData,
         clicked: bool,
     ) -> Hoverable {
-        appearance
-            .ui_builder()
-            .button(
-                if clicked {
-                    ButtonVariant::Accent
-                } else {
-                    ButtonVariant::Text
-                },
-                self.button_state_handle.clone(),
-            )
-            .with_text_label(self.section.to_string() + &match_data.to_string())
-            .with_style(
-                UiComponentStyles::default()
-                    .set_border_width(0.)
-                    .set_margin(Coords::default().left(NAV_ITEM_LEFT_MARGIN))
-                    .set_padding(Coords::uniform(8.)),
-            )
-            .build()
+        render_nav_row(
+            self.button_state_handle.clone(),
+            Some(section_icon(self.section)),
+            self.section.to_string() + &match_data.to_string(),
+            None,
+            clicked,
+            NAV_ITEM_LEFT_MARGIN,
+            appearance,
+        )
     }
 }
 
@@ -306,29 +307,6 @@ pub fn build_sub_header(
         .finish(),
     )
     .with_margin_bottom(SUBHEADER_MARGIN_BOTTOM)
-}
-
-pub fn render_sub_header_with_description(
-    appearance: &Appearance,
-    text_name: impl Into<Cow<'static, str>>,
-    description: impl Into<Cow<'static, str>>,
-) -> Box<dyn Element> {
-    Container::new(
-        Flex::column()
-            .with_child(build_sub_header(appearance, text_name, None).finish())
-            .with_child(
-                Align::new(
-                    Text::new(description, appearance.ui_font_family(), CONTENT_FONT_SIZE)
-                        .with_color(appearance.theme().nonactive_ui_text_color().into())
-                        .finish(),
-                )
-                .left()
-                .finish(),
-            )
-            .finish(),
-    )
-    .with_padding_bottom(HEADER_PADDING)
-    .finish()
 }
 
 #[cfg_attr(target_family = "wasm", allow(unused))]
@@ -1497,6 +1475,74 @@ pub(super) fn search_terms_match(terms: &str, query: &str) -> bool {
 
 /// Combines `header` with `trailing_element`, in a space-between row, when the accessory is
 /// present. Otherwise returns `header` unchanged.
+/// The widgets that render, each highlighted when it is `highlighted_widget_id`.
+fn render_widgets<V: brasaui::View>(
+    widgets: &[&dyn SettingsWidget<View = V>],
+    highlighted_widget_id: Option<&'static str>,
+    view: &V,
+    appearance: &Appearance,
+    app: &AppContext,
+) -> Vec<Box<dyn Element>> {
+    widgets
+        .iter()
+        .filter(|widget| widget.should_render(app))
+        .map(|widget| {
+            let highlighted = highlighted_widget_id.is_some_and(|id| id == widget.widget_id());
+            widget.render_widget(view, highlighted, appearance, app)
+        })
+        .collect()
+}
+
+/// Settings that belong together, on a rounded card.
+fn render_card(widgets: Vec<Box<dyn Element>>, appearance: &Appearance) -> Box<dyn Element> {
+    let theme = appearance.theme();
+    let mut column = Flex::column().with_cross_axis_alignment(CrossAxisAlignment::Stretch);
+    for widget in widgets {
+        column.add_child(widget);
+    }
+    Container::new(column.finish())
+        .with_background(internal_colors::fg_overlay_1(theme))
+        .with_border(Border::all(1.).with_border_fill(internal_colors::fg_overlay_2(theme)))
+        .with_corner_radius(CornerRadius::with_all(Radius::Pixels(CARD_RADIUS)))
+        .with_padding_top(CARD_TOP_PADDING)
+        .with_padding_bottom(CARD_BOTTOM_PADDING)
+        .with_horizontal_padding(CARD_HORIZONTAL_PADDING)
+        .with_margin_bottom(CARD_MARGIN_BOTTOM)
+        .finish()
+}
+
+/// The title of a card and its optional subtitle, shown over the card.
+fn render_card_heading(
+    appearance: &Appearance,
+    title: &'static str,
+    subtitle: Option<&'static str>,
+) -> Box<dyn Element> {
+    let theme = appearance.theme();
+    let mut column = Flex::column()
+        .with_cross_axis_alignment(CrossAxisAlignment::Start)
+        .with_child(
+            Text::new_inline(title, appearance.ui_font_family(), CARD_HEADING_FONT_SIZE)
+                .with_style(Properties::default().weight(Weight::Semibold))
+                .with_color(theme.active_ui_text_color().into())
+                .finish(),
+        );
+    if let Some(subtitle) = subtitle {
+        column.add_child(
+            Container::new(
+                Text::new(subtitle, appearance.ui_font_family(), CONTENT_FONT_SIZE)
+                    .with_color(theme.nonactive_ui_text_color().into())
+                    .finish(),
+            )
+            .with_margin_top(3.)
+            .finish(),
+        );
+    }
+    Container::new(column.finish())
+        .with_margin_left(CARD_HEADING_INDENT)
+        .with_margin_bottom(10.)
+        .finish()
+}
+
 fn render_header_with_trailing_element<V: brasaui::View>(
     header: Box<dyn Element>,
     trailing_element: Option<&TrailingElementRenderer<V>>,
@@ -1850,7 +1896,8 @@ impl<V: brasaui::View> PageType<V> {
                 highlighted_widget_id,
                 ..
             } => {
-                let mut page = Flex::column();
+                let mut page =
+                    Flex::column().with_cross_axis_alignment(CrossAxisAlignment::Stretch);
                 if let Some(title) = title {
                     page.add_child(render_page_title_with_trailing(
                         title,
@@ -1860,12 +1907,10 @@ impl<V: brasaui::View> PageType<V> {
                         app,
                     ));
                 }
-                for widget in widgets {
-                    let highlighted =
-                        highlighted_widget_id.is_some_and(|id| id == widget.widget_id());
-                    if widget.should_render(app) {
-                        page.add_child(widget.render_widget(view, highlighted, appearance, app));
-                    }
+                let widgets =
+                    render_widgets(&widgets, highlighted_widget_id, view, appearance, app);
+                if !widgets.is_empty() {
+                    page.add_child(render_card(widgets, appearance));
                 }
                 page.finish()
             }
@@ -1877,7 +1922,8 @@ impl<V: brasaui::View> PageType<V> {
             } => {
                 let categories = categories_with_visible_content(categories, app);
 
-                let mut page = Flex::column();
+                let mut page =
+                    Flex::column().with_cross_axis_alignment(CrossAxisAlignment::Stretch);
                 if let Some(title) = title {
                     page.add_child(render_page_title_with_trailing(
                         title,
@@ -1886,45 +1932,25 @@ impl<V: brasaui::View> PageType<V> {
                         appearance,
                         app,
                     ));
-                    // The title's own margin only separates it from what follows with
-                    // whitespace; categorized pages otherwise draw a rule between every
-                    // pair of sections, so match that here between the title and the
-                    // first category.
-                    if !categories.is_empty() {
-                        page.add_child(render_separator(appearance));
-                    }
                 }
-                let num_categories = categories.len();
-                for (i, category) in categories.into_iter().enumerate() {
+                for category in categories {
                     if !category.title.is_empty() {
-                        let header = if let Some(subtitle) = category.subtitle {
-                            render_sub_header_with_description(appearance, category.title, subtitle)
-                        } else {
-                            render_sub_header(appearance, category.title, None)
-                        };
                         page.add_child(render_header_with_trailing_element(
-                            header,
+                            render_card_heading(appearance, category.title, category.subtitle),
                             category.trailing_element,
                             view,
                             appearance,
                             app,
                         ));
                     }
-                    for widget in &category.widgets {
-                        let highlighted =
-                            highlighted_widget_id.is_some_and(|id| id == widget.widget_id());
-                        if widget.should_render(app) {
-                            page.add_child(widget.render_widget(
-                                view,
-                                highlighted,
-                                appearance,
-                                app,
-                            ));
-                        }
-                    }
-                    if i < num_categories - 1 {
-                        page.add_child(render_separator(appearance));
-                    }
+                    let widgets = render_widgets(
+                        &category.widgets,
+                        highlighted_widget_id,
+                        view,
+                        appearance,
+                        app,
+                    );
+                    page.add_child(render_card(widgets, appearance));
                 }
                 page.finish()
             }

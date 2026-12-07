@@ -21,8 +21,8 @@ use macos_app_icon::*;
 
 use crate::ASSETS;
 use crate::settings::{
-    FontSettings, FontSettingsChangedEvent, MonospaceFontSize, Settings, ThemeSettings,
-    active_theme_kind,
+    BackgroundDesignSettings, FontSettings, FontSettingsChangedEvent, MonospaceFontSize, Settings,
+    ThemeSettings, active_background_image, active_theme_kind,
 };
 use crate::themes::theme::{BrasaTheme, ThemeKind};
 
@@ -43,7 +43,17 @@ impl AppearanceManager {
     pub fn new(ctx: &mut ModelContext<Self>) -> Self {
         ctx.subscribe_to_model(&ThemeSettings::handle(ctx), move |me, _, _event, ctx| {
             me.refresh_theme_state(ctx);
+            let theme = ThemeSettings::as_ref(ctx).theme_kind.value().clone();
+            BackgroundDesignSettings::handle(ctx).update(ctx, |designs, ctx| {
+                designs.remember_theme(theme, ctx);
+            });
         });
+        ctx.subscribe_to_model(
+            &BackgroundDesignSettings::handle(ctx),
+            move |me, _, _event, ctx| {
+                me.refresh_theme_state(ctx);
+            },
+        );
 
         #[cfg(target_os = "macos")]
         {
@@ -134,12 +144,15 @@ impl AppearanceManager {
     }
 
     pub fn refresh_theme_state(&mut self, ctx: &mut ModelContext<Self>) {
-        let new_theme = if let Some(transient_theme) = self.transient_theme.as_ref() {
+        let mut new_theme = if let Some(transient_theme) = self.transient_theme.as_ref() {
             transient_theme.clone()
         } else {
             let theme_kind = active_theme_kind(ThemeSettings::as_ref(ctx), ctx);
             Settings::theme_for_theme_kind(&theme_kind, ctx)
         };
+        if let Some(image) = active_background_image(ctx) {
+            new_theme.set_background_image(Some(image));
+        }
 
         #[cfg(target_family = "wasm")]
         emit_theme_background_event(&new_theme);
@@ -421,7 +434,10 @@ fn build_appearance(ctx: &mut AppContext) -> Appearance {
     let line_height_ratio = *FontSettings::as_ref(ctx).line_height_ratio.value();
 
     let theme_kind = active_theme_kind(ThemeSettings::as_ref(ctx), ctx);
-    let theme = Settings::theme_for_theme_kind(&theme_kind, ctx);
+    let mut theme = Settings::theme_for_theme_kind(&theme_kind, ctx);
+    if let Some(image) = active_background_image(ctx) {
+        theme.set_background_image(Some(image));
+    }
     #[cfg(target_family = "wasm")]
     emit_theme_background_event(&theme);
 

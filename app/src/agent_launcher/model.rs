@@ -27,6 +27,8 @@ pub struct AgentLauncherModel {
     /// The agents whose models are still being asked for.
     loading_models: HashSet<LaunchAgent>,
     selected: LaunchAgent,
+    /// The agents that also get the prompt, each in a pane of its own beside the selected one.
+    companions: Vec<LaunchAgent>,
     /// The model and effort last chosen for each agent.
     choices: HashMap<LaunchAgent, LaunchOptions>,
     full_access: bool,
@@ -41,6 +43,7 @@ impl Default for AgentLauncherModel {
             looking_for_agents: false,
             loading_models: HashSet::new(),
             selected: LaunchAgent::Claude,
+            companions: Vec::new(),
             choices: HashMap::new(),
             full_access: false,
         }
@@ -59,6 +62,20 @@ impl AgentLauncherModel {
 
     pub fn selected(&self) -> LaunchAgent {
         self.selected
+    }
+
+    /// The agents that run the prompt beside the selected one, in the order they were picked.
+    pub fn companions(&self) -> Vec<LaunchAgent> {
+        let agents = self.agents();
+        self.companions
+            .iter()
+            .copied()
+            .filter(|agent| *agent != self.selected && agents.contains(agent))
+            .collect()
+    }
+
+    pub fn is_companion(&self, agent: LaunchAgent) -> bool {
+        self.companions().contains(&agent)
     }
 
     pub fn models(&self, agent: LaunchAgent) -> &[AgentModel] {
@@ -196,6 +213,17 @@ impl AgentLauncherModel {
 
     pub fn select(&mut self, agent: LaunchAgent, ctx: &mut ModelContext<Self>) {
         self.selected = agent;
+        self.companions.retain(|companion| *companion != agent);
+        ctx.emit(AgentLauncherModelEvent::Updated);
+    }
+
+    /// Adds `agent` to the agents that run the prompt beside the selected one, or takes it out.
+    pub fn toggle_companion(&mut self, agent: LaunchAgent, ctx: &mut ModelContext<Self>) {
+        if self.companions.contains(&agent) {
+            self.companions.retain(|companion| *companion != agent);
+        } else if agent != self.selected {
+            self.companions.push(agent);
+        }
         ctx.emit(AgentLauncherModelEvent::Updated);
     }
 
@@ -206,7 +234,9 @@ impl AgentLauncherModel {
             .iter()
             .position(|agent| *agent == self.selected)
             .unwrap_or(0) as isize;
-        self.selected = agents[(current + step).rem_euclid(agents.len() as isize) as usize];
+        let selected = agents[(current + step).rem_euclid(agents.len() as isize) as usize];
+        self.selected = selected;
+        self.companions.retain(|companion| *companion != selected);
         ctx.emit(AgentLauncherModelEvent::Updated);
     }
 

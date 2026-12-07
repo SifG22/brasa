@@ -618,6 +618,11 @@ pub trait WindowManager {
     /// Default is a no-op on platforms that don't support per-window alpha.
     fn set_window_alpha(&self, _window_id: WindowId, _alpha: f32) {}
 
+    /// The native handle of the window (an `HWND` on Windows), to place native views inside it.
+    fn native_window_handle(&self, _window_id: WindowId) -> Option<isize> {
+        None
+    }
+
     /// Sets the background blur radius for all windows to the given `blur_radius_pixels` value.
     fn set_all_windows_background_blur_radius(&self, blur_radius_pixels: u8);
 

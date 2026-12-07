@@ -423,6 +423,12 @@ impl Element for Resizable {
 
         match event.raw_event() {
             crate::Event::LeftMouseDown { position, .. } => {
+                // A press means the last drag is over, even when its release never arrived here.
+                // Otherwise the next drag, such as a click that barely moves, would resize.
+                if self.state().is_resizing() {
+                    self.state().end_resizing();
+                    dispatch_callback(self.end_resize_handler.as_mut(), ctx, app);
+                }
                 // If a mouse-down on the dragbar element occurred, put the view into resizing mode
                 if self
                     .dragbar
@@ -459,7 +465,17 @@ impl Element for Resizable {
                     return true;
                 }
             }
-            crate::Event::MouseMoved { position, .. } => {
+            crate::Event::MouseMoved {
+                position,
+                is_synthetic,
+                ..
+            } => {
+                // The pointer only moves with no button down once the drag's release was missed.
+                if !*is_synthetic && self.state().is_resizing() {
+                    ctx.reset_cursor();
+                    self.state().end_resizing();
+                    dispatch_callback(self.end_resize_handler.as_mut(), ctx, app);
+                }
                 // A mouse event over the dragbar should set the cursor
                 let Some(z_index) = self.z_index() else {
                     log::warn!("self.z_index() was None in `Resizable`");

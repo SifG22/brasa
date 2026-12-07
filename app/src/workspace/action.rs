@@ -19,6 +19,7 @@ use super::tab_settings::{
     VerticalTabsTabItemMode, VerticalTabsViewMode,
 };
 use super::view::{OnboardingTutorial, WorkspaceBanner};
+use crate::agent_launcher::LaunchAgent;
 use crate::agent_usage::collect::UsageAgent;
 use crate::ai::agent::AIAgentExchangeId;
 use crate::ai::agent::api::ServerConversationToken;
@@ -145,6 +146,15 @@ impl VerticalTabsPaneContextMenuTarget {
 pub enum AutoCloudHandoffTrigger {
     MacOsSleep,
     Uri,
+}
+
+/// What the Agents Beside button opens next to the panes of a tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BesideChoice {
+    Agent(LaunchAgent),
+    Terminal,
+    /// The "New session" page, to pick the agent and write its first prompt.
+    NewSession,
 }
 
 #[derive(Debug, Clone)]
@@ -283,6 +293,15 @@ pub enum WorkspaceAction {
     OpenInBrasaCode,
     /// Opens (or focuses) the tab with the agent usage dashboard.
     OpenAgentUsage,
+    /// Starts the dev server of the active session's web project below it and opens its page in a
+    /// window of its own, or opens that page again when the server already runs.
+    OpenDevPreview,
+    /// Opens or closes the menu of what can be opened beside the panes of the active tab.
+    ToggleAgentsBesideMenu,
+    /// Saves the vertical tabs panel's width, which new windows and the next start take.
+    RememberVerticalTabsPanelWidth,
+    /// Opens `choice` beside the panes of the active tab.
+    OpenBeside(BesideChoice),
     /// Turns on or off asking Anthropic for the Claude plan limits shown in the agent usage panel.
     ToggleClaudePlanLimits,
     /// Opens a new tab running the local AI (Ollama) in the active session's directory.
@@ -1035,6 +1054,8 @@ impl WorkspaceAction {
             | OpenAgentLauncher
             | OpenInBrasaCode
             | OpenAgentUsage
+            | OpenDevPreview
+            | OpenBeside(_)
             | ToggleClaudePlanLimits
             | OpenLocalAi { .. }
             | AddTabWithShell { .. }
@@ -1100,6 +1121,8 @@ impl WorkspaceAction {
             | ToggleNewSessionMenu { .. }
             | SelectNewSessionMenuItem(_)
             | ToggleTabBarOverflowMenu
+            | ToggleAgentsBesideMenu
+            | RememberVerticalTabsPanelWidth
             | CheckForUpdate
             | SetA11yVerbosityLevel(_)
             | ToggleNotifications

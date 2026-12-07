@@ -99,6 +99,11 @@ impl WindowManager {
         self.platform.set_window_alpha(window_id, alpha)
     }
 
+    /// The native handle of the window (an `HWND` on Windows), to place native views inside it.
+    pub fn native_window_handle(&self, window_id: WindowId) -> Option<isize> {
+        self.platform.native_window_handle(window_id)
+    }
+
     pub fn cancel_synthetic_drag(&self, window_id: WindowId) {
         self.platform.cancel_synthetic_drag(window_id)
     }

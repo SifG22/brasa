@@ -29,3 +29,9 @@ pub fn check_redirection_guard() {
         );
     }
 }
+
+pub fn is_session_ending() -> bool {
+    use ::windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
+    // SAFETY: GetSystemMetrics only reads a system value.
+    unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
+}

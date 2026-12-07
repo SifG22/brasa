@@ -1,5 +1,14 @@
 # Novedades de Brasa
 
+## 0.4.0
+
+- **Preview de tu web**: en un proyecto de Astro, Vite, Next y similares, el botón *Preview* de la barra superior arranca el servidor de desarrollo en un panel debajo y, cuando responde, muestra la página en un panel a la derecha, dentro de Brasa. Desde su cabecera puedes recargarla o abrirla en una ventana aparte.
+- **Agentes al lado, en la misma pestaña**: el botón nuevo de la barra superior abre Claude Code, Codex, Antigravity, Grok Build, un terminal o New session en una columna al lado de lo que tienes. En New session, *Side by side* arranca varios agentes a la vez con el mismo prompt.
+- **Fondos con tu imagen**: en *Settings > Appearance > Background* eliges cualquier imagen, la recortas arrastrando el marco y ajustando su tamaño, y la guardas como diseño. Puedes tener varios diseños, cada uno con su intensidad y el tema con el que lo hiciste, y cambiar entre ellos con un clic. Brasa lo recuerda al volver a abrirlo.
+- **Ajustes rediseñados**: barra lateral con iconos y grupos, y cada sección en su propia tarjeta.
+- Brasa recuerda el ancho del panel lateral al cambiar de pestaña y al volver a abrirlo.
+- Si Windows se apaga o reinicia con Brasa abierto, Brasa ya no pierde las pestañas que tenías.
+
 ## 0.3.0
 
 - **New session con agentes**: elige carpeta, agente (Claude, Codex, Antigravity o Grok), modelo, esfuerzo y acceso total, y escribe qué construir.

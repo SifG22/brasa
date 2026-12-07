@@ -1,6 +1,7 @@
 //! The "New session" page: asks what to build and starts the chosen agent with that prompt in a
 //! terminal of the folder.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use brasa_core::ui::appearance::Appearance;
@@ -21,6 +22,7 @@ use brasaui::{
     AppContext, Element, Entity, FocusContext, ModelHandle, SingletonEntity, TypedActionView, View,
     ViewContext, ViewHandle,
 };
+use enum_iterator::all;
 use pathfinder_color::ColorU;
 use pathfinder_geometry::vector::vec2f;
 
@@ -47,6 +49,8 @@ const DETAIL_FONT_SIZE: f32 = 14.;
 const DETAIL_ICON_SIZE: f32 = 16.;
 const MENU_WIDTH: f32 = 260.;
 const MENU_ICON_SIZE: f32 = 16.;
+const CHIP_FONT_SIZE: f32 = 13.;
+const CHIP_ICON_SIZE: f32 = 14.;
 
 /// The dropdowns of the launcher.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +67,8 @@ pub enum AgentLauncherAction {
     SetFolder(PathBuf),
     ToggleMenu(LauncherMenu),
     Select(LaunchAgent),
+    /// Adds the agent to the ones that run the prompt beside the selected one, or takes it out.
+    ToggleCompanion(LaunchAgent),
     /// `None` goes back to the agent's default model.
     SelectModel(Option<String>),
     /// `None` goes back to the agent's default effort.
@@ -76,10 +82,11 @@ pub enum AgentLauncherAction {
 pub enum AgentLauncherViewEvent {
     Pane(PaneEvent),
     /// Replace the page with a terminal in `cwd` that runs `command`, or just opens when there is
-    /// none.
+    /// none, and open a terminal beside it for each of `companions`.
     Start {
         cwd: Option<PathBuf>,
         command: Option<String>,
+        companions: Vec<String>,
     },
 }
 
@@ -98,6 +105,7 @@ pub struct AgentLauncherView {
     effort_button: MouseStateHandle,
     full_access_button: MouseStateHandle,
     attach_button: MouseStateHandle,
+    companion_buttons: HashMap<LaunchAgent, MouseStateHandle>,
 }
 
 impl AgentLauncherView {
@@ -156,6 +164,9 @@ impl AgentLauncherView {
             effort_button: MouseStateHandle::default(),
             full_access_button: MouseStateHandle::default(),
             attach_button: MouseStateHandle::default(),
+            companion_buttons: all::<LaunchAgent>()
+                .map(|agent| (agent, MouseStateHandle::default()))
+                .collect(),
         };
         me.set_folder(cwd, ctx);
         me
@@ -198,9 +209,17 @@ impl AgentLauncherView {
         let model = AgentLauncherModel::as_ref(ctx);
         let agent = model.selected();
         let command = agent.command(&prompt, &model.options(agent), self.is_powershell);
+        let companions = model
+            .companions()
+            .into_iter()
+            .map(|companion| {
+                companion.command(&prompt, &model.options(companion), self.is_powershell)
+            })
+            .collect();
         ctx.emit(AgentLauncherViewEvent::Start {
             cwd: self.cwd.clone(),
             command: Some(command),
+            companions,
         });
     }
 
@@ -475,6 +494,123 @@ impl AgentLauncherView {
             .finish()
     }
 
+    /// The agents that can also get the prompt, each in a pane of its own beside the selected one.
+    fn render_side_by_side_row(
+        &self,
+        model: &AgentLauncherModel,
+        appearance: &Appearance,
+    ) -> Option<Box<dyn Element>> {
+        let selected = model.selected();
+        let others = model
+            .agents()
+            .into_iter()
+            .filter(|agent| *agent != selected)
+            .collect::<Vec<_>>();
+        if others.is_empty() {
+            return None;
+        }
+        let theme = appearance.theme();
+        let sub_text = theme.sub_text_color(theme.background());
+        let font = appearance.ui_font_family();
+        let mut row = Flex::row()
+            .with_main_axis_size(MainAxisSize::Max)
+            .with_spacing(10.)
+            .with_cross_axis_alignment(CrossAxisAlignment::Center)
+            .with_child(
+                Flex::row()
+                    .with_spacing(8.)
+                    .with_cross_axis_alignment(CrossAxisAlignment::Center)
+                    .with_child(icon(Icon::AgentsBeside, sub_text, DETAIL_ICON_SIZE))
+                    .with_child(
+                        Text::new_inline("Side by side", font, DETAIL_FONT_SIZE)
+                            .with_color(sub_text.into())
+                            .finish(),
+                    )
+                    .finish(),
+            );
+        for agent in others {
+            if let Some(mouse_state) = self.companion_buttons.get(&agent) {
+                row.add_child(self.render_companion_chip(
+                    agent,
+                    model.is_companion(agent),
+                    mouse_state,
+                    appearance,
+                ));
+            }
+        }
+        let companions = model.companions().len();
+        if companions > 0 {
+            row.add_child(Expanded::new(1., Empty::new().finish()).finish());
+            row.add_child(
+                Text::new_inline(
+                    format!("Enter starts {} agents, one prompt", companions + 1),
+                    font,
+                    CHIP_FONT_SIZE,
+                )
+                .with_color(sub_text.into())
+                .finish(),
+            );
+        }
+        Some(row.finish())
+    }
+
+    fn render_companion_chip(
+        &self,
+        agent: LaunchAgent,
+        is_on: bool,
+        mouse_state: &MouseStateHandle,
+        appearance: &Appearance,
+    ) -> Box<dyn Element> {
+        let theme = appearance.theme();
+        let sub_text = theme.sub_text_color(theme.background());
+        let main_text = theme.main_text_color(theme.background());
+        let accent = theme.accent();
+        let outline = theme.outline();
+        let overlay = internal_colors::fg_overlay_2(theme);
+        let font = appearance.ui_font_family();
+        Hoverable::new(mouse_state.clone(), move |hover_state| {
+            let text_color = if is_on || hover_state.is_hovered() {
+                main_text
+            } else {
+                sub_text
+            };
+            let mut chip = Flex::row()
+                .with_spacing(6.)
+                .with_cross_axis_alignment(CrossAxisAlignment::Center);
+            if let Some(logo) = agent.cli_agent().chrome_logo(text_color) {
+                chip.add_child(
+                    ConstrainedBox::new(logo)
+                        .with_width(CHIP_ICON_SIZE)
+                        .with_height(CHIP_ICON_SIZE)
+                        .finish(),
+                );
+            }
+            chip.add_child(
+                Text::new_inline(agent.display_name(), font, CHIP_FONT_SIZE)
+                    .with_color(text_color.into())
+                    .finish(),
+            );
+            if is_on {
+                chip.add_child(icon(Icon::Check, accent, 12.));
+            }
+            let border = if is_on { accent } else { outline };
+            let mut container = Container::new(chip.finish())
+                .with_horizontal_padding(10.)
+                .with_vertical_padding(5.)
+                .with_corner_radius(CornerRadius::with_all(Radius::Pixels(14.)))
+                .with_border(Border::all(1.).with_border_fill(border));
+            if is_on || hover_state.is_hovered() {
+                container = container.with_background(overlay);
+            }
+            container.finish()
+        })
+        .on_click(move |ctx, _, _| {
+            ctx.dispatch_typed_action(AgentLauncherAction::ToggleCompanion(agent));
+        })
+        .with_cursor(Cursor::PointingHand)
+        .finish()
+    }
+
     /// A button with `label` and a chevron that opens `menu`.
     fn render_dropdown_button(
         &self,
@@ -697,8 +833,18 @@ impl View for AgentLauncherView {
                     .with_margin_top(36.)
                     .with_margin_left(PROMPT_INDENT)
                     .finish(),
-            )
-            .finish();
+            );
+        let content = match self.render_side_by_side_row(model, appearance) {
+            Some(row) => content
+                .with_child(
+                    Container::new(row)
+                        .with_margin_top(22.)
+                        .with_margin_left(PROMPT_INDENT)
+                        .finish(),
+                )
+                .finish(),
+            None => content.finish(),
+        };
         Container::new(
             Align::new(
                 ConstrainedBox::new(content)
@@ -722,6 +868,7 @@ impl TypedActionView for AgentLauncherView {
             AgentLauncherAction::OpenTerminal => ctx.emit(AgentLauncherViewEvent::Start {
                 cwd: self.cwd.clone(),
                 command: None,
+                companions: Vec::new(),
             }),
             AgentLauncherAction::ChooseFolder => self.choose_folder(ctx),
             AgentLauncherAction::SetFolder(path) => {
@@ -736,6 +883,12 @@ impl TypedActionView for AgentLauncherView {
                 let agent = *agent;
                 AgentLauncherModel::handle(ctx).update(ctx, |model, ctx| model.select(agent, ctx));
                 self.set_open_menu(None, ctx);
+            }
+            AgentLauncherAction::ToggleCompanion(agent) => {
+                let agent = *agent;
+                AgentLauncherModel::handle(ctx)
+                    .update(ctx, |model, ctx| model.toggle_companion(agent, ctx));
+                ctx.focus(&self.editor);
             }
             AgentLauncherAction::SelectModel(model_id) => {
                 let model_id = model_id.clone();

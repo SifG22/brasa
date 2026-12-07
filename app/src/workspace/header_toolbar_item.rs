@@ -27,6 +27,8 @@ use crate::workspace::tab_settings::TabSettings;
 #[schemars(rename_all = "snake_case")]
 pub enum HeaderToolbarItemKind {
     ClaudeCode,
+    AgentsBeside,
+    DevPreview,
     BrasaCode,
     AgentUsage,
     TabsPanel,
@@ -40,6 +42,8 @@ impl HeaderToolbarItemKind {
     pub fn display_label(&self) -> &'static str {
         match self {
             Self::ClaudeCode => "Claude Code",
+            Self::AgentsBeside => "Agents Beside",
+            Self::DevPreview => "Preview",
             Self::BrasaCode => "Brasa Code",
             Self::AgentUsage => "Agent Usage",
             Self::TabsPanel => "Tabs Panel",
@@ -53,6 +57,8 @@ impl HeaderToolbarItemKind {
     pub fn icon(&self) -> Icon {
         match self {
             Self::ClaudeCode => Icon::ClaudeLogo,
+            Self::AgentsBeside => Icon::AgentsBeside,
+            Self::DevPreview => Icon::Preview,
             Self::BrasaCode => Icon::InlineCode,
             Self::AgentUsage => Icon::Brasita,
             Self::TabsPanel => Icon::Menu,
@@ -69,6 +75,8 @@ impl HeaderToolbarItemKind {
     pub fn is_supported(&self, app: &AppContext) -> bool {
         match self {
             Self::ClaudeCode => true,
+            Self::AgentsBeside => true,
+            Self::DevPreview => cfg!(feature = "local_fs"),
             Self::BrasaCode => cfg!(all(windows, feature = "local_fs")),
             Self::AgentUsage => true,
             Self::TabsPanel => {
@@ -116,6 +124,8 @@ impl HeaderToolbarItemKind {
     pub fn default_right() -> Vec<Self> {
         vec![
             Self::ClaudeCode,
+            Self::AgentsBeside,
+            Self::DevPreview,
             Self::BrasaCode,
             Self::AgentUsage,
             Self::CodeReview,
@@ -123,10 +133,18 @@ impl HeaderToolbarItemKind {
         ]
     }
 
+    /// The items that came after people could arrange the toolbar, which a toolbar arranged before
+    /// them gets once.
+    pub fn added_later() -> [Self; 2] {
+        [Self::AgentsBeside, Self::DevPreview]
+    }
+
     /// All toolbar item variants (availability filtering is done at the call site).
     pub fn all_items() -> Vec<Self> {
         vec![
             Self::ClaudeCode,
+            Self::AgentsBeside,
+            Self::DevPreview,
             Self::BrasaCode,
             Self::AgentUsage,
             Self::TabsPanel,

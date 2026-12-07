@@ -788,6 +788,14 @@ impl Default for VerticalTabsPanelState {
 }
 
 impl VerticalTabsPanelState {
+    /// A panel as wide as the user last made one.
+    pub(super) fn new(width: f32) -> Self {
+        Self {
+            resizable_state: resizable_state_handle(width.max(MIN_PANEL_WIDTH)),
+            ..Default::default()
+        }
+    }
+
     pub(super) fn width(&self) -> f32 {
         self.resizable_state
             .lock()
@@ -1976,6 +1984,9 @@ fn render_vertical_tabs_panel(
         .with_dragbar_side(drag_side)
         .on_resize(|ctx, _| {
             ctx.notify();
+        })
+        .on_end_resizing(|ctx, _| {
+            ctx.dispatch_typed_action(WorkspaceAction::RememberVerticalTabsPanelWidth);
         })
         .with_bounds_callback(Box::new(|window_size| {
             let max_width = window_size.x() * MAX_PANEL_WIDTH_RATIO;
@@ -4707,6 +4718,7 @@ impl PaneGroup {
             | IPaneType::NetworkLog
             | IPaneType::AgentUsage
             | IPaneType::AgentLauncher
+            | IPaneType::WebPreview
             | IPaneType::DeferredPlaceholder => TypedPane::Other,
             #[cfg(test)]
             IPaneType::Dummy => TypedPane::Other,

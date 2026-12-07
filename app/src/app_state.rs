@@ -156,6 +156,8 @@ pub enum LeafContents {
     /// The page that starts an agent session. Not persisted: it only lives until the session
     /// starts.
     AgentLauncher(AgentLauncherPaneSnapshot),
+    /// A web page, such as a dev server's. Not persisted: the servers it shows stop with Brasa.
+    WebPreview(WebPreviewPaneSnapshot),
     /// A new first-time user experience which prioritizes choosing a coding repository.
     GetStarted,
 }
@@ -179,6 +181,7 @@ impl LeafContents {
             LeafContents::NetworkLog
             | LeafContents::AgentUsage
             | LeafContents::AgentLauncher(_)
+            | LeafContents::WebPreview(_)
             // Environment management panes are opened on-demand via workspace
             // actions and have no persistable state.
             | LeafContents::EnvironmentManagement(_) => false,
@@ -206,6 +209,13 @@ pub struct AgentLauncherPaneSnapshot {
     pub cwd: Option<PathBuf>,
     /// Whether the session's shell is PowerShell, which quotes the prompt differently.
     pub is_powershell: bool,
+}
+
+/// Snapshot of a web page pane.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WebPreviewPaneSnapshot {
+    /// The page it opened with.
+    pub url: String,
 }
 
 /// Snapshot of an ambient agent pane.

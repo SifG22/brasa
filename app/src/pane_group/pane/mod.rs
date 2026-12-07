@@ -29,6 +29,7 @@ pub(super) mod notebook_pane;
 pub(super) mod settings_pane;
 pub(super) mod terminal_pane;
 pub mod view;
+pub(super) mod web_pane;
 pub mod workflow_pane;
 
 use std::any::Any;
@@ -55,6 +56,7 @@ use crate::ai::facts::AIFactView;
 #[cfg(feature = "local_fs")]
 use crate::code::buffer_location::LocalOrRemotePath;
 use crate::code::view::CodeView;
+use crate::dev_preview::WebPaneView;
 use crate::drive::sharing::ShareableObject;
 use crate::env_vars::view::env_var_collection::EnvVarCollectionView;
 use crate::menu::MenuItem;
@@ -152,6 +154,7 @@ pub(crate) enum IPaneType {
     NetworkLog,
     AgentUsage,
     AgentLauncher,
+    WebPreview,
     DeferredPlaceholder,
     /// A pane type only for tests.
     #[cfg(test)]
@@ -178,6 +181,7 @@ impl Display for IPaneType {
             IPaneType::NetworkLog => write!(f, "Network Log"),
             IPaneType::AgentUsage => write!(f, "Agent Usage"),
             IPaneType::AgentLauncher => write!(f, "Agent Launcher"),
+            IPaneType::WebPreview => write!(f, "Web Preview"),
             IPaneType::DeferredPlaceholder => write!(f, "Placeholder"),
             #[cfg(test)]
             IPaneType::Dummy => write!(f, "Dummy"),
@@ -280,6 +284,11 @@ impl PaneId {
     /// Creates a [`PaneId`] from a [`ViewContext<PaneView<NetworkLogView>>`].
     pub fn from_network_log_pane_ctx(ctx: &ViewContext<PaneView<NetworkLogView>>) -> Self {
         Self::new_from_ctx(IPaneType::NetworkLog, ctx)
+    }
+
+    /// Creates a [`PaneId`] from a [`ViewContext<PaneView<WebPaneView>>`].
+    pub fn from_web_pane_ctx(ctx: &ViewContext<PaneView<WebPaneView>>) -> Self {
+        Self::new_from_ctx(IPaneType::WebPreview, ctx)
     }
 
     /// Creates a [`PaneId`] from a [`ViewContext<PaneView<AgentLauncherView>>`].
@@ -394,6 +403,11 @@ impl PaneId {
         network_log_pane_view: &ViewHandle<PaneView<NetworkLogView>>,
     ) -> Self {
         Self::new(IPaneType::NetworkLog, network_log_pane_view)
+    }
+
+    /// Creates a [`PaneId`] from a [`PaneView<WebPaneView>`] entity ID.
+    pub fn from_web_pane_view(web_pane_view: &ViewHandle<PaneView<WebPaneView>>) -> Self {
+        Self::new(IPaneType::WebPreview, web_pane_view)
     }
 
     /// Creates a [`PaneId`] from a [`PaneView<AgentLauncherView>`] entity ID.
@@ -534,6 +548,9 @@ impl PaneId {
             }
             IPaneType::AgentLauncher => {
                 ChildView::<PaneView<AgentLauncherView>>::with_id(self.0.pane_view_id).finish()
+            }
+            IPaneType::WebPreview => {
+                ChildView::<PaneView<WebPaneView>>::with_id(self.0.pane_view_id).finish()
             }
             IPaneType::DeferredPlaceholder => brasaui::elements::Empty::new().finish(),
             #[cfg(test)]

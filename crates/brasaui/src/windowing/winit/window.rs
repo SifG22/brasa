@@ -292,6 +292,10 @@ impl platform::WindowManager for WindowManager {
         }
     }
 
+    fn native_window_handle(&self, window_id: WindowId) -> Option<isize> {
+        self.windows.get(&window_id)?.native_handle()
+    }
+
     fn set_all_windows_background_blur_radius(&self, _blur_radius_pixels: u8) {
         // unsupported on Linux and Windows
         // https://docs.rs/winit/latest/winit/window/struct.Window.html#method.set_blur
@@ -584,6 +588,10 @@ impl platform::WindowManager for IntegrationTestWindowManager {
 
     fn set_window_alpha(&self, window_id: WindowId, alpha: f32) {
         self.window_manager.set_window_alpha(window_id, alpha)
+    }
+
+    fn native_window_handle(&self, window_id: WindowId) -> Option<isize> {
+        self.window_manager.native_window_handle(window_id)
     }
 
     fn set_all_windows_background_blur_radius(&self, blur_radius_pixels: u8) {
@@ -1207,6 +1215,17 @@ impl Window {
                 None => log::debug!("resize request sent asynchronously"),
             };
         }
+    }
+
+    fn native_handle(&self) -> Option<isize> {
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        let inner = self.inner.borrow();
+        let Inner { window, .. } = inner.as_ref()?;
+        let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
+            return None;
+        };
+        Some(handle.hwnd.get())
     }
 
     /// Sets the window's uniform opacity, where `1.0` is fully opaque and `0.0`
