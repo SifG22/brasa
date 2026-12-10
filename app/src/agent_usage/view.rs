@@ -478,12 +478,18 @@ impl AgentUsageView {
             ClaudeLimitsState::Loaded(limits) => {
                 let mut footer = Flex::row()
                     .with_main_axis_size(MainAxisSize::Max)
-                    .with_main_axis_alignment(MainAxisAlignment::SpaceBetween)
+                    .with_spacing(12.)
                     .with_cross_axis_alignment(CrossAxisAlignment::Center);
-                footer.add_child(match &limits.notice {
-                    Some(notice) => text(notice.clone(), font, 11., palette.yellow),
-                    None => Empty::new().finish(),
-                });
+                footer.add_child(
+                    Expanded::new(
+                        1.,
+                        match &limits.notice {
+                            Some(notice) => text_wrapped(notice, font, 11., palette.yellow),
+                            None => Empty::new().finish(),
+                        },
+                    )
+                    .finish(),
+                );
                 footer.add_child(turn_off());
                 (
                     limits.plan.clone(),

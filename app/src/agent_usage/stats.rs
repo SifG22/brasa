@@ -81,39 +81,73 @@ const GOOGLE_REASONING_SUFFIXES: [&str; 7] = [
     "-minimal", "-none", "-low", "-medium", "-high", "-xhigh", "-max",
 ];
 
-/// A short, readable model name: `claude-opus-5-5` becomes `Opus 5.5`, and Google models drop their
+/// A short, readable model name: `claude-opus-5-5` becomes `Opus 5.5`, Google models drop their
 /// reasoning-effort suffix (`gemini-4-neon-high` and `gemini-4-neon-medium` both become
-/// `gemini-4-neon`) so usage across effort levels rolls up into one model.
+/// `Gemini 4 Neon`) so usage across effort levels rolls up into one model, and hyphenated IDs
+/// become space-separated title case (`gpt-6.2-astra` becomes `GPT 6.2 Astra`).
 pub fn model_display_name(model: &str) -> String {
-    if Provider::for_model(model) == Provider::Google {
-        let lower = model.to_ascii_lowercase();
-        for suffix in GOOGLE_REASONING_SUFFIXES {
-            if lower.ends_with(suffix) && model.len() > suffix.len() {
-                return model[..model.len() - suffix.len()].to_string();
+    if let Some(rest) = model.strip_prefix("claude-") {
+        let mut family = None;
+        let mut version = Vec::new();
+        for part in rest.split('-') {
+            let is_number = part.chars().all(|c| c.is_ascii_digit());
+            if is_number && part.len() < 8 {
+                version.push(part);
+            } else if !is_number && family.is_none() {
+                family = Some(capitalize_word(part));
             }
         }
-        return model.to_string();
+        return match family {
+            Some(family) if version.is_empty() => family,
+            Some(family) => format!("{family} {}", version.join(".")),
+            None => model.to_string(),
+        };
     }
-    let Some(rest) = model.strip_prefix("claude-") else {
-        return model.to_string();
+
+    let base = if Provider::for_model(model) == Provider::Google {
+        let lower = model.to_ascii_lowercase();
+        GOOGLE_REASONING_SUFFIXES
+            .iter()
+            .find(|suffix| lower.ends_with(*suffix) && model.len() > suffix.len())
+            .map_or(model, |suffix| &model[..model.len() - suffix.len()])
+    } else {
+        model
     };
-    let mut family = None;
-    let mut version = Vec::new();
-    for part in rest.split('-') {
-        let is_number = part.chars().all(|c| c.is_ascii_digit());
-        if is_number && part.len() < 8 {
-            version.push(part);
-        } else if !is_number && family.is_none() {
-            let mut chars = part.chars();
-            family = chars
-                .next()
-                .map(|first| first.to_uppercase().chain(chars).collect::<String>());
-        }
+
+    let formatted: Vec<String> = base
+        .split(['-', '_'])
+        .filter(|part| !part.is_empty())
+        .enumerate()
+        .filter(|(index, part)| {
+            *index == 0 || !(part.len() == 8 && part.chars().all(|c| c.is_ascii_digit()))
+        })
+        .map(|(_, part)| format_model_token(part))
+        .collect();
+    if formatted.is_empty() {
+        model.to_string()
+    } else {
+        formatted.join(" ")
     }
-    match family {
-        Some(family) if version.is_empty() => family,
-        Some(family) => format!("{family} {}", version.join(".")),
-        None => model.to_string(),
+}
+
+fn capitalize_word(word: &str) -> String {
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+fn format_model_token(token: &str) -> String {
+    if token.eq_ignore_ascii_case("gpt") {
+        "GPT".to_string()
+    } else if token.len() >= 2
+        && token.starts_with(['o', 'O'])
+        && token[1..].chars().all(|c| c.is_ascii_digit())
+    {
+        token.to_ascii_lowercase()
+    } else {
+        capitalize_word(token)
     }
 }
 
@@ -169,7 +203,7 @@ pub struct UsageSummary {
     pub models: Vec<ModelStats>,
     /// Sorted by tokens, largest first.
     pub providers: Vec<(Provider, u64)>,
-    /// Every agent with activity in the range, ignoring the agent filter.
+    /// Every agent with activity in the range, ignoring the agent filter, sorted by tokens.
     pub agents: Vec<AgentStats>,
     pub places: Vec<PlaceStats>,
 }
@@ -313,13 +347,19 @@ pub fn summarize(
     let mut providers: Vec<(Provider, u64)> = providers.into_iter().collect();
     providers.sort_by_key(|(_, tokens)| std::cmp::Reverse(*tokens));
 
-    let agents = all::<UsageAgent>()
+    let mut agents: Vec<AgentStats> = all::<UsageAgent>()
         .map(|agent| AgentStats {
             agent,
             totals: all_agents.totals_where(data, |session| data.sessions[session].agent == agent),
         })
         .filter(|stats| stats.totals != Totals::default())
         .collect();
+    agents.sort_by_key(|stats| {
+        (
+            std::cmp::Reverse(token_total(&stats.totals)),
+            std::cmp::Reverse(stats.totals.agent_seconds),
+        )
+    });
     let places = all::<UsagePlace>()
         .map(|place| PlaceStats {
             place,

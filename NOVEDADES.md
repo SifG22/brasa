@@ -1,5 +1,11 @@
 # Novedades de Brasa
 
+## 0.4.2
+
+- **Aviso de sesión en Claude Code sin salirse de la tarjeta**: el mensaje cuando caduca la sesión de Claude Code ahora hace salto de línea dentro de su tarjeta en *Agent usage* sin invadir la tarjeta de Codex.
+- **Agentes ordenados por uso**: la lista de agentes en *Agent usage* se ordena por tokens consumidos (de mayor a menor), así que los agentes con más uso aparecen primero.
+- **Nombres legibles para todos los modelos**: los modelos de Google, OpenAI, xAI y el resto se muestran con espacios y mayúsculas (por ejemplo, `Gemini 4 Neon`, `GPT 6.2 Astra`, `Grok Code Fast 1`) en lugar del identificador con guiones.
+
 ## 0.4.1
 
 - **Modelos de Google agrupados en Agent usage**: los distintos niveles de razonamiento de un mismo modelo (`gemini-4-neon-high`, `gemini-4-neon-medium`, etc.) se agrupan ahora como un único modelo (`gemini-4-neon`).
