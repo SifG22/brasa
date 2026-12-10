@@ -154,6 +154,8 @@ pub enum Event {
         title: Option<String>,
         body: String,
     },
+    /// Terminal progress indicator reported via OSC 9;4.
+    ProgressState(brasa_terminal::model::ansi::ProgressState),
 }
 
 impl From<brasa_terminal::event::Event> for Event {
@@ -498,6 +500,7 @@ impl Debug for Event {
             }
             Event::BootstrapPrecmdDone => write!(f, "BootstrapPrecmdDone"),
             Event::PluggableNotification { .. } => write!(f, "PluggableNotification"),
+            Event::ProgressState(state) => write!(f, "ProgressState({state:?})"),
             Event::ExitShell { session_id } => {
                 write!(f, "ExitShell(session: {session_id:?})")
             }

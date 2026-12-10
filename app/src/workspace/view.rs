@@ -25833,7 +25833,7 @@ impl TypedActionView for Workspace {
                 ctx.notify();
             }
             RememberVerticalTabsPanelWidth => {
-                let width = self.vertical_tabs_panel.width();
+                let width = self.vertical_tabs_panel.preferred_width();
                 TabSettings::handle(ctx).update(ctx, |settings, ctx| {
                     if *settings.vertical_tabs_panel_width.value() != width {
                         report_if_error!(settings.vertical_tabs_panel_width.set_value(width, ctx));

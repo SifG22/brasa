@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use brasa_core::execution_mode::AppExecutionMode;
+use brasa_terminal::model::ansi::ProgressState;
 use brasaui::r#async::SpawnedFutureHandle;
 use brasaui::{Entity, EntityId, ModelContext, ModelHandle, SingletonEntity};
 use event::{CLIAgentEvent, CLIAgentEventSource, CLIAgentEventType};
@@ -188,19 +189,22 @@ enum TitleActivity {
     Resting,
 }
 
-/// Reads the mark Claude Code puts before its terminal title: a turning one while it works, a
-/// still one while it rests or waits on the user. No other agent is known to mark its title.
+/// Reads the mark a CLI agent puts before its terminal title: a turning one while it works, a
+/// still one while it rests or waits on the user.
 fn title_mark_activity(mark: char) -> Option<TitleActivity> {
     match mark {
-        // Claude Code turned a braille dot before it switched to half circles.
-        '◐' | '◑' | '⠂' | '⠐' => Some(TitleActivity::Working),
-        '✳' => Some(TitleActivity::Resting),
+        // Claude Code turned a braille dot before it switched to half circles; other agents use
+        // braille spinners.
+        '◐' | '◑' | '⠂' | '⠐' | '⠋' | '⠙' | '⠹' | '⠸' | '⠼' | '⠴' | '⠦' | '⠧' | '⠇' | '⠏' => {
+            Some(TitleActivity::Working)
+        }
+        '✳' | '✦' | '✓' | '✔' => Some(TitleActivity::Resting),
         _ => None,
     }
 }
 
 fn title_activity(agent: CLIAgent, title: &str) -> Option<TitleActivity> {
-    if agent != CLIAgent::Claude {
+    if !matches!(agent, CLIAgent::Claude | CLIAgent::Antigravity) {
         return None;
     }
     title_mark_activity(title.trim_start().chars().next()?)
@@ -570,6 +574,50 @@ impl CLIAgentSessionsModel {
                 CLIAgentSessionStatus::Success
             }
             Some(TitleActivity::Resting) | None => return,
+        };
+        if session.title_reported_work && session.status == status {
+            return;
+        }
+        session.title_reported_work = true;
+        session.status = status.clone();
+        ctx.emit(CLIAgentSessionsModelEvent::StatusChanged {
+            terminal_view_id,
+            agent: session.agent,
+            status,
+            is_prompt_submit: false,
+            session_context: Box::new(session.session_context.clone()),
+        });
+    }
+
+    /// Updates the session's status from an OSC 9;4 terminal progress report (used by agents such
+    /// as Antigravity). Does nothing once a plugin reports richer status.
+    pub fn update_from_progress(
+        &mut self,
+        terminal_view_id: EntityId,
+        progress: ProgressState,
+        ctx: &mut ModelContext<Self>,
+    ) {
+        let Some(session) = self.sessions.get_mut(&terminal_view_id) else {
+            return;
+        };
+        if session.received_rich_notification {
+            return;
+        }
+        let status = match progress {
+            ProgressState::Indeterminate | ProgressState::Normal(_) => {
+                CLIAgentSessionStatus::InProgress
+            }
+            ProgressState::Paused(_) => CLIAgentSessionStatus::Blocked {
+                message: None,
+                source: BlockedSource::NeedsInput,
+            },
+            ProgressState::Error(_) => CLIAgentSessionStatus::Failed {
+                error_type: None,
+                message: None,
+            },
+            // Ignore an initial clear before the agent has reported any work.
+            ProgressState::Cleared if session.title_reported_work => CLIAgentSessionStatus::Success,
+            ProgressState::Cleared => return,
         };
         if session.title_reported_work && session.status == status {
             return;

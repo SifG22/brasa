@@ -3757,6 +3757,10 @@ impl ansi::Handler for TerminalModel {
         }
     }
 
+    fn set_progress(&mut self, state: ansi::ProgressState) {
+        self.event_proxy.send_app_event(Event::ProgressState(state));
+    }
+
     fn set_keyboard_enhancement_flags(
         &mut self,
         mode: KeyboardModes,

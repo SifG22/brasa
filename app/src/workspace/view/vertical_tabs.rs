@@ -799,6 +799,13 @@ impl VerticalTabsPanelState {
     pub(super) fn width(&self) -> f32 {
         self.resizable_state
             .lock()
+            .map(|state| state.clamped_size())
+            .unwrap_or(PANEL_WIDTH)
+    }
+
+    pub(super) fn preferred_width(&self) -> f32 {
+        self.resizable_state
+            .lock()
             .map(|state| state.size())
             .unwrap_or(PANEL_WIDTH)
     }

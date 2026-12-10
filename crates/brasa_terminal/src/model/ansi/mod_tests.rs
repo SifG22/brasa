@@ -25,6 +25,7 @@ struct MockHandler {
     identity_reported: bool,
     d_proto_hooks: Vec<DProtoHook>,
     pluggable_notifications: Vec<(Option<String>, String)>,
+    progress_updates: Vec<ProgressState>,
     hyperlink_events: Vec<Option<Hyperlink>>,
     cwd_updates: Vec<String>,
     registered_session_ids: HashSet<SessionId>,
@@ -72,6 +73,10 @@ impl Handler for MockHandler {
     }
 
     fn set_title(&mut self, _: Option<String>) {}
+
+    fn set_progress(&mut self, state: ProgressState) {
+        self.progress_updates.push(state);
+    }
 
     fn set_cursor_style(&mut self, _: Option<super::CursorStyle>) {}
 
@@ -303,6 +308,7 @@ impl Default for MockHandler {
             identity_reported: false,
             d_proto_hooks: Vec::new(),
             pluggable_notifications: Vec::new(),
+            progress_updates: Vec::new(),
             hyperlink_events: Vec::new(),
             cwd_updates: Vec::new(),
             registered_session_ids: HashSet::new(),
@@ -1596,4 +1602,23 @@ fn osc_completions_replacement_span_forwards_out_of_range_pair() {
     let (_, handler) = parse_bytes(payload.as_bytes());
 
     assert_eq!(handler.replacement_spans, vec![(usize::MAX, 1)]);
+}
+
+#[test]
+fn parse_osc9_4_progress_states() {
+    let bytes: &[u8] =
+        b"\x1b]9;4;3\x07\x1b]9;4;1;42\x07\x1b]9;4;4;80\x07\x1b]9;4;2\x07\x1b]9;4;0\x07";
+    let (_, handler) = parse_bytes(bytes);
+
+    assert_eq!(
+        handler.progress_updates,
+        vec![
+            ProgressState::Indeterminate,
+            ProgressState::Normal(42),
+            ProgressState::Paused(Some(80)),
+            ProgressState::Error(None),
+            ProgressState::Cleared,
+        ]
+    );
+    assert!(handler.pluggable_notifications.is_empty());
 }

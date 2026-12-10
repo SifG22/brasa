@@ -76,9 +76,24 @@ impl Provider {
     }
 }
 
-/// A short, readable model name: `claude-opus-5-5` becomes `Opus 5.5`. Other models keep their
-/// own names, which are already readable.
+/// Reasoning effort suffixes Google models append to their IDs (such as `gemini-4-neon-high`).
+const GOOGLE_REASONING_SUFFIXES: [&str; 7] = [
+    "-minimal", "-none", "-low", "-medium", "-high", "-xhigh", "-max",
+];
+
+/// A short, readable model name: `claude-opus-5-5` becomes `Opus 5.5`, and Google models drop their
+/// reasoning-effort suffix (`gemini-4-neon-high` and `gemini-4-neon-medium` both become
+/// `gemini-4-neon`) so usage across effort levels rolls up into one model.
 pub fn model_display_name(model: &str) -> String {
+    if Provider::for_model(model) == Provider::Google {
+        let lower = model.to_ascii_lowercase();
+        for suffix in GOOGLE_REASONING_SUFFIXES {
+            if lower.ends_with(suffix) && model.len() > suffix.len() {
+                return model[..model.len() - suffix.len()].to_string();
+            }
+        }
+        return model.to_string();
+    }
     let Some(rest) = model.strip_prefix("claude-") else {
         return model.to_string();
     };

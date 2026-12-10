@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use brasa_core::execution_mode::{AppExecutionMode, ExecutionMode};
+use brasa_terminal::model::ansi::ProgressState;
 use brasaui::r#async::Timer;
 use brasaui::{App, EntityId, ModelHandle};
 
@@ -1568,4 +1569,59 @@ fn activity_marks_are_dropped_from_titles() {
         "Claude Code"
     );
     assert_eq!(title_without_activity_mark("~/project"), "~/project");
+}
+
+#[test]
+fn osc_9_4_progress_tracks_antigravity_working_waiting_and_done() {
+    App::test((), |mut app| async move {
+        let model = app.add_singleton_model(|_| CLIAgentSessionsModel::new());
+        let view_id = EntityId::new();
+        model.update(&mut app, |m, ctx| {
+            let mut session = cli_agent_session(CLIAgentSessionStatus::InProgress, false);
+            session.agent = CLIAgent::Antigravity;
+            m.set_session(view_id, session, ctx);
+        });
+
+        // Initial clear before any work is ignored.
+        model.update(&mut app, |m, ctx| {
+            m.update_from_progress(view_id, ProgressState::Cleared, ctx)
+        });
+        assert_eq!(
+            session_status(&model, &app, view_id),
+            (CLIAgentSessionStatus::InProgress, false)
+        );
+
+        // Indeterminate progress marks the agent as working.
+        model.update(&mut app, |m, ctx| {
+            m.update_from_progress(view_id, ProgressState::Indeterminate, ctx)
+        });
+        assert_eq!(
+            session_status(&model, &app, view_id),
+            (CLIAgentSessionStatus::InProgress, true)
+        );
+
+        // Paused progress marks the agent as waiting for user input.
+        model.update(&mut app, |m, ctx| {
+            m.update_from_progress(view_id, ProgressState::Paused(None), ctx)
+        });
+        assert_eq!(
+            session_status(&model, &app, view_id),
+            (
+                CLIAgentSessionStatus::Blocked {
+                    message: None,
+                    source: BlockedSource::NeedsInput,
+                },
+                true
+            )
+        );
+
+        // Clearing progress after work marks the turn finished.
+        model.update(&mut app, |m, ctx| {
+            m.update_from_progress(view_id, ProgressState::Cleared, ctx)
+        });
+        assert_eq!(
+            session_status(&model, &app, view_id),
+            (CLIAgentSessionStatus::Success, true)
+        );
+    });
 }

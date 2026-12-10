@@ -13750,6 +13750,12 @@ impl TerminalView {
                     block_id: Some(block_id.clone()),
                 });
             }
+            ModelEvent::ProgressState(progress) => {
+                let view_id = self.view_id;
+                CLIAgentSessionsModel::handle(ctx).update(ctx, |sessions, ctx| {
+                    sessions.update_from_progress(view_id, *progress, ctx);
+                });
+            }
             ModelEvent::PluggableNotification { title, body } => {
                 // Intercept structured CLI agent notifications (e.g. from Claude Code plugin).
                 // The listener's own subscription handles subsequent events; we just

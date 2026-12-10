@@ -1,5 +1,11 @@
 # Novedades de Brasa
 
+## 0.4.1
+
+- **Modelos de Google agrupados en Agent usage**: los distintos niveles de razonamiento de un mismo modelo (`gemini-4-neon-high`, `gemini-4-neon-medium`, etc.) se agrupan ahora como un único modelo (`gemini-4-neon`).
+- **Estado de Antigravity (`agy`) en la barra lateral**: al ejecutar `agy` en el terminal, Brasa detecta su progreso (OSC 9;4) y muestra igual que en Claude Code si está trabajando, en espera o terminado, incluyendo los filtros *Working* y *Waiting*.
+- **Ancho fijo del panel lateral en Windows**: el ancho que eliges para la barra lateral izquierda ya no se resetea ni se mueve al cambiar de aplicación, minimizar o cambiar de escritorio virtual en Windows.
+
 ## 0.4.0
 
 - **Preview de tu web**: en un proyecto de Astro, Vite, Next y similares, el botón *Preview* de la barra superior arranca el servidor de desarrollo en un panel debajo y, cuando responde, muestra la página en un panel a la derecha, dentro de Brasa. Desde su cabecera puedes recargarla o abrirla en una ventana aparte.

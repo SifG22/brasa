@@ -411,4 +411,17 @@ pub trait Handler {
     /// - OSC 9: Simple notification with just a body (iTerm2/Windows Terminal style)
     /// - OSC 777: Notification with title and body (urxvt style)
     fn pluggable_notification(&mut self, _title: Option<String>, _body: String) {}
+
+    /// Callback for terminal progress updates reported via OSC 9;4.
+    fn set_progress(&mut self, _state: ProgressState) {}
+}
+
+/// Terminal progress indicator reported via OSC 9;4 (ConEmu / Windows Terminal).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProgressState {
+    Cleared,
+    Normal(u8),
+    Error(Option<u8>),
+    Indeterminate,
+    Paused(Option<u8>),
 }

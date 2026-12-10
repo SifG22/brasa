@@ -289,6 +289,7 @@ impl ModelEventDispatcher {
             Event::PluggableNotification { title, body } => {
                 ModelEvent::PluggableNotification { title, body }
             }
+            Event::ProgressState(state) => ModelEvent::ProgressState(state),
             Event::ExitShell { session_id } => ModelEvent::ExitShell { session_id },
             Event::LifecycleRecovery(record) => {
                 crate::send_telemetry_from_ctx!(LifecycleTelemetryEvent::Recovery(record), ctx);
@@ -475,6 +476,8 @@ pub enum ModelEvent {
         title: Option<String>,
         body: String,
     },
+    /// Terminal progress indicator reported via OSC 9;4.
+    ProgressState(brasa_terminal::model::ansi::ProgressState),
     /// Emitted when an SSH session's `InitShell` is intercepted by the
     /// `SshRemoteServer` feature flag. `RemoteServerController` subscribes to
     /// this instead of `Handler(InitShell)` so `PtyController` never sees it.

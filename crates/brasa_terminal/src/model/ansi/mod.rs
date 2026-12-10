@@ -904,6 +904,12 @@ where
             // notification messages are freeform text and are extremely unlikely to be purely numeric.
             b"9" => {
                 if params.len() >= 2 {
+                    if params[1] == b"4" {
+                        if let Some(state) = parse_osc_9_4_progress(&params[2..]) {
+                            self.handler.set_progress(state);
+                        }
+                        return;
+                    }
                     if !params[1].is_empty() && params[1].iter().all(u8::is_ascii_digit) {
                         return;
                     }
@@ -1629,6 +1635,24 @@ where
                 self.handler.end_kitty_action_receiving(writer)
             }
         }
+    }
+}
+
+/// Parses the parameters after `OSC 9;4;` into a [`ProgressState`].
+fn parse_osc_9_4_progress(params: &[&[u8]]) -> Option<ProgressState> {
+    let state = params.first().and_then(|p| parse_number(p))?;
+    let progress = params
+        .get(1)
+        .filter(|p| !p.is_empty())
+        .and_then(|p| parse_number(p))
+        .map(|value| value.min(100));
+    match state {
+        0 => Some(ProgressState::Cleared),
+        1 => Some(ProgressState::Normal(progress.unwrap_or(0))),
+        2 => Some(ProgressState::Error(progress)),
+        3 => Some(ProgressState::Indeterminate),
+        4 => Some(ProgressState::Paused(progress)),
+        _ => None,
     }
 }
 

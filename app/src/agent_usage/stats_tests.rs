@@ -60,8 +60,43 @@ fn names_models_readably() {
     );
     assert_eq!(model_display_name("claude-3-5-haiku-20241022"), "Haiku 3.5");
     assert_eq!(model_display_name("gpt-6.2-astra"), "gpt-6.2-astra");
+    assert_eq!(model_display_name("gemini-4-neon-high"), "gemini-4-neon");
+    assert_eq!(model_display_name("gemini-4-neon-medium"), "gemini-4-neon");
+    assert_eq!(model_display_name("gemini-4-neon-low"), "gemini-4-neon");
+    assert_eq!(model_display_name("gemini-4-neon-minimal"), "gemini-4-neon");
+    assert_eq!(model_display_name("gemini-4-neon-xhigh"), "gemini-4-neon");
+    assert_eq!(model_display_name("gemini-4-neon-max"), "gemini-4-neon");
+    assert_eq!(model_display_name("gemini-2.5-pro"), "gemini-2.5-pro");
     assert_eq!(Provider::for_model("gemini-4-argon-high"), Provider::Google);
     assert_eq!(Provider::for_model("gpt-6.2-astra"), Provider::OpenAi);
+}
+
+#[test]
+fn groups_google_models_across_reasoning_levels() {
+    let now = Local::now();
+    let start = now.with_timezone(&Utc) - Duration::hours(1);
+    let minute = |n: i64| start + Duration::minutes(n);
+    let data = UsageData {
+        sessions: vec![
+            session(UsageAgent::Antigravity, vec![minute(0)]),
+            session(UsageAgent::Antigravity, vec![minute(10)]),
+        ],
+        records: vec![
+            record(0, minute(1), "gemini-4-neon-high", 15_000, 100),
+            record(1, minute(11), "gemini-4-neon-medium", 10_000, 80),
+            record(1, minute(12), "gemini-4-neon-low", 5_000, 20),
+        ],
+        ..Default::default()
+    };
+
+    let summary = summarize(&data, UsageRange::Week, None, now);
+    assert_eq!(summary.models.len(), 1);
+    assert_eq!(summary.models[0].name, "gemini-4-neon");
+    assert_eq!(summary.models[0].provider, Provider::Google);
+    assert_eq!(summary.models[0].totals.input_tokens, 30_000);
+    assert_eq!(summary.models[0].totals.output_tokens, 200);
+    assert_eq!(summary.models[0].totals.tasks, 2);
+    assert_eq!(summary.models[0].only_agent, Some(UsageAgent::Antigravity));
 }
 
 #[test]

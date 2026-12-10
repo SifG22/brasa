@@ -475,8 +475,22 @@ impl CLIAgent {
         else {
             return false;
         };
-        let basename = first_word.rsplit(['/', '\\']).next().unwrap_or(&first_word);
-        self.command_prefixes().contains(&basename)
+        let basename = first_word
+            .trim_matches(|c| c == '\'' || c == '"')
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(&first_word);
+        if self.command_prefixes().contains(&basename) {
+            return true;
+        }
+        let lower = basename.to_ascii_lowercase();
+        let stem = lower
+            .strip_suffix(".exe")
+            .or_else(|| lower.strip_suffix(".cmd"))
+            .or_else(|| lower.strip_suffix(".bat"))
+            .or_else(|| lower.strip_suffix(".ps1"))
+            .unwrap_or(&lower);
+        self.command_prefixes().contains(&stem)
     }
 
     /// Detects the CLI agent from a command string.

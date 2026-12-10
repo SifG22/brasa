@@ -75,10 +75,15 @@ impl ResizableState {
         self.size
     }
 
-    pub fn clamp_size(&mut self) {
-        if let Some((min, max)) = self.bounds {
-            self.size = self.size.clamp(min, max);
+    pub fn clamped_size(&self) -> f32 {
+        match self.bounds {
+            Some((min, max)) => self.size.clamp(min, max),
+            None => self.size,
         }
+    }
+
+    pub fn clamp_size(&mut self) {
+        self.size = self.clamped_size();
     }
 
     fn check_for_resize(
@@ -155,6 +160,7 @@ impl ResizableState {
     }
 
     pub fn begin_resizing(&mut self, position: Vector2F) {
+        self.size = self.clamped_size();
         self.mode = ResizableMode::Dragging {
             last_position: position,
         };
@@ -325,8 +331,13 @@ impl Element for Resizable {
         ctx: &mut crate::LayoutContext,
         app: &AppContext,
     ) -> Vector2F {
-        // Use the window size to set bounds on the width/height
-        if let Some(bounds_callback) = self.bounds_callback.as_mut() {
+        // Use the window size to set bounds on the width/height. Ignore zero-sized frames
+        // (such as minimized or hidden Windows virtual-desktop windows), and clamp only the
+        // effective layout size so transient shrinks never overwrite the user's chosen size.
+        if ctx.window_size.x() > 0.0
+            && ctx.window_size.y() > 0.0
+            && let Some(bounds_callback) = self.bounds_callback.as_mut()
+        {
             let mut new_bounds = bounds_callback(ctx.window_size);
             if new_bounds.0 > new_bounds.1 {
                 report_error!(
@@ -339,12 +350,9 @@ impl Element for Resizable {
                 new_bounds = (new_bounds.0, new_bounds.0);
             }
             self.state().bounds = Some(new_bounds);
-
-            // With new bounds, we should also clamp the current width/height.
-            self.state().clamp_size();
         }
 
-        let size = self.state().size;
+        let size = self.state().clamped_size();
 
         // We set the child constraints to never be greater than the current width/height constraint.
         let child_constraint = match self.direction {
@@ -516,3 +524,7 @@ fn dispatch_callback(callback: Option<&mut Handler>, ctx: &mut EventContext, app
         callback(ctx, app);
     }
 }
+
+#[cfg(test)]
+#[path = "resizable_tests.rs"]
+mod tests;
